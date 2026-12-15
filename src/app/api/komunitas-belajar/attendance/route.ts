@@ -23,7 +23,11 @@ function canCreateSession(profile: Awaited<ReturnType<typeof getCurrentKbProfile
 }
 
 function isRequiredAttendanceParticipant(profile: { role: string; community_position: string | null }) {
-  return profile.role === "kepala_sekolah" || (profile.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(profile.community_position ?? ""));
+  return (
+    profile.role === "pengawas_dabin" ||
+    profile.role === "kepala_sekolah" ||
+    (profile.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(profile.community_position ?? ""))
+  );
 }
 
 export async function GET() {
@@ -132,7 +136,7 @@ export async function POST(request: Request) {
   }
 
   if (mark.success) {
-    if (!isRequiredAttendanceParticipant(profile)) return NextResponse.json({ error: "Pengawas Dabin tidak termasuk peserta wajib daftar hadir." }, { status: 403 });
+    if (!isRequiredAttendanceParticipant(profile)) return NextResponse.json({ error: "Akun Anda tidak termasuk peserta wajib daftar hadir." }, { status: 403 });
     const { data: session } = await admin.from("kb_attendance_sessions").select("active_from, active_until").eq("id", mark.data.session_id).maybeSingle();
     if (!session) return NextResponse.json({ error: "Sesi kehadiran tidak ditemukan." }, { status: 404 });
     const now = Date.now();

@@ -175,7 +175,7 @@ export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetai
         const record = session.records.find((item) => item.profile_id === participant.id);
         return [String(index + 1), participant.full_name, participantRoleLabel(participant), record ? attendanceLabel(record.status) : "", ""];
       });
-      openAttendancePrintViewV2(session, rows, "Daftar hadir", "Kehadiran", getChairName(participants));
+      openAttendancePrintViewV2(session, rows, "Daftar hadir", "Kehadiran", getAttendanceSigners(participants));
       return;
     }
     const logoBytes = await getSchoolLogoBytes();
@@ -185,7 +185,7 @@ export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetai
 
   async function printAttendanceTemplate(session: Session) {
     const rows = getAttendanceParticipants(participants).map((participant, index) => [String(index + 1), participant.full_name, participantRoleLabel(participant), "", ""]);
-    openAttendancePrintViewV2(session, rows, "Daftar hadir", "Tanda Tangan", getChairName(participants));
+    openAttendancePrintViewV2(session, rows, "Daftar hadir", "Tanda Tangan", getAttendanceSigners(participants));
   }
 
   function downloadAttendanceTemplate(session: Session) { setManualSessionId(session.id); }
@@ -485,17 +485,26 @@ function AttendanceDetailModal({ session, canManage, canMark, canSeeDetails, cur
 function attendanceLabel(status: string) { return status === "izin" ? "Izin" : status === "sakit" ? "Sakit" : status === "alpa" ? "Tanpa Keterangan" : status === "hadir" ? "Hadir" : "Belum Isi"; }
 
 function getAttendanceParticipants(participants: Participant[]) {
-  return participants.filter((participant) => participant.role === "kepala_sekolah" || (participant.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(participant.community_position ?? ""))).sort((a, b) => participantRank(a) - participantRank(b) || a.full_name.localeCompare(b.full_name, "id"));
+  return participants
+    .filter(
+      (participant) =>
+        participant.role === "pengawas_dabin" ||
+        participant.role === "kepala_sekolah" ||
+        (participant.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(participant.community_position ?? ""))
+    )
+    .sort((a, b) => participantRank(a) - participantRank(b) || a.full_name.localeCompare(b.full_name, "id"));
 }
 
 function participantRank(participant: Participant) {
-  if (participant.role === "kepala_sekolah") return 0;
-  if (participant.role === "guru" && participant.community_position === "ketua") return 1;
-  if (participant.role === "guru" && participant.community_position === "sekretaris") return 2;
-  return 3;
+  if (participant.role === "pengawas_dabin") return 0;
+  if (participant.role === "kepala_sekolah") return 1;
+  if (participant.role === "guru" && participant.community_position === "ketua") return 2;
+  if (participant.role === "guru" && participant.community_position === "sekretaris") return 3;
+  return 4;
 }
 
 function participantRoleLabel(participant: Participant) {
+  if (participant.role === "pengawas_dabin") return "Pengawas Dabin";
   if (participant.role === "kepala_sekolah") return "Kepala Sekolah";
   if (participant.role === "guru" && participant.community_position === "ketua") return "Ketua";
   if (participant.role === "guru" && participant.community_position === "sekretaris") return "Sekretaris";
@@ -506,22 +515,59 @@ type ManualAttendanceModalProps = { session: Session | null; busy: boolean; onCl
 
 function ManualAttendanceModal({ session, busy, onClose, onUpload, onDownloadTemplate }: ManualAttendanceModalProps) {
   if (!session) return null;
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#071d45]/55 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-8" role="dialog" aria-modal="true" aria-labelledby="manual-attendance-title"><div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Daftar hadir manual</p><h4 id="manual-attendance-title" className="mt-1 text-2xl font-extrabold text-[#102d62]">Pertemuan ke-{session.meeting_number}</h4><p className="mt-2 text-sm leading-6 text-[#6683a6]">Unggah lembar yang sudah ditandatangani atau cetak template PDF dengan logo sekolah.</p></div><button type="button" onClick={onClose} className="min-h-10 rounded-lg border border-[#bfd2e8] px-3 text-sm font-bold text-[#536f92]">Tutup</button></div><div className="mt-6 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border border-[#dbe6f5] bg-[#f8fbff] p-4"><p className="text-sm font-extrabold text-[#173f70]">Unggah lembar manual</p><p className="mt-1 text-xs leading-5 text-[#6683a6]">File PDF atau JPG, maksimal 1 MB.</p><label className="mt-4 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#1264c5] px-3 text-xs font-bold text-white hover:bg-[#0d4e9b]"><UploadCloud size={15} aria-hidden="true" />{busy ? "Mengunggah..." : "Pilih file daftar hadir"}<input type="file" accept="image/jpeg,application/pdf,.jpg,.jpeg,.pdf" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onUpload(file); }} /></label></div><div className="rounded-xl border border-[#dbe6f5] bg-white p-4"><p className="text-sm font-extrabold text-[#173f70]">Template PDF</p><p className="mt-1 text-xs leading-5 text-[#6683a6]">Peserta sudah diurutkan: Kepala Sekolah, Ketua, lalu Anggota.</p><button type="button" onClick={() => onDownloadTemplate(session)} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#bfd2e8] px-3 text-xs font-bold text-[#1264c5] hover:bg-[#edf4ff]"><FileText size={15} aria-hidden="true" />Cetak template PDF</button></div></div>{session.attendance_file_url && <a href={session.attendance_file_url} target="_blank" rel="noreferrer" className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><FileText size={15} aria-hidden="true" />Buka file yang tersimpan</a>}<p className="mt-5 text-xs leading-5 text-[#6683a6]">Saat jendela cetak terbuka, pilih tujuan &quot;Simpan sebagai PDF&quot; untuk menyimpan dokumen.</p></div></div>;
+  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#071d45]/55 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-8" role="dialog" aria-modal="true" aria-labelledby="manual-attendance-title"><div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Daftar hadir manual</p><h4 id="manual-attendance-title" className="mt-1 text-2xl font-extrabold text-[#102d62]">Pertemuan ke-{session.meeting_number}</h4><p className="mt-2 text-sm leading-6 text-[#6683a6]">Unggah lembar yang sudah ditandatangani atau cetak template PDF dengan logo sekolah.</p></div><button type="button" onClick={onClose} className="min-h-10 rounded-lg border border-[#bfd2e8] px-3 text-sm font-bold text-[#536f92]">Tutup</button></div><div className="mt-6 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border border-[#dbe6f5] bg-[#f8fbff] p-4"><p className="text-sm font-extrabold text-[#173f70]">Unggah lembar manual</p><p className="mt-1 text-xs leading-5 text-[#6683a6]">File PDF atau JPG, maksimal 1 MB.</p><label className="mt-4 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#1264c5] px-3 text-xs font-bold text-white hover:bg-[#0d4e9b]"><UploadCloud size={15} aria-hidden="true" />{busy ? "Mengunggah..." : "Pilih file daftar hadir"}<input type="file" accept="image/jpeg,application/pdf,.jpg,.jpeg,.pdf" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onUpload(file); }} /></label></div><div className="rounded-xl border border-[#dbe6f5] bg-white p-4"><p className="text-sm font-extrabold text-[#173f70]">Template PDF</p><p className="mt-1 text-xs leading-5 text-[#6683a6]">Peserta sudah diurutkan: Pengawas Dabin, Kepala Sekolah, Ketua, Sekretaris, lalu Anggota.</p><button type="button" onClick={() => onDownloadTemplate(session)} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#bfd2e8] px-3 text-xs font-bold text-[#1264c5] hover:bg-[#edf4ff]"><FileText size={15} aria-hidden="true" />Cetak template PDF</button></div></div>{session.attendance_file_url && <a href={session.attendance_file_url} target="_blank" rel="noreferrer" className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><FileText size={15} aria-hidden="true" />Buka file yang tersimpan</a>}<p className="mt-5 text-xs leading-5 text-[#6683a6]">Saat jendela cetak terbuka, pilih tujuan &quot;Simpan sebagai PDF&quot; untuk menyimpan dokumen.</p></div></div>;
 }
 
 function htmlEscape(value: string) { return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"); }
 
 function formatAttendanceDate(value: string) { return value ? new Date(`${value}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" }) : "-"; }
 
-function getChairName(participants: Participant[]) { return getAttendanceParticipants(participants).find((participant) => participant.role === "guru" && participant.community_position === "ketua")?.full_name ?? "Nama Ketua Kombel"; }
+type SignaturePerson = { name: string; nip: string };
+type AttendanceSigners = {
+  ketua: SignaturePerson;
+  sekretaris: SignaturePerson;
+  kepalaSekolah: SignaturePerson;
+};
 
-function openAttendancePrintViewV2(session: Session, rows: string[][], documentType: string, attendanceColumnLabel = "Tanda Tangan", chairName = "Nama Ketua Kombel") {
+function formatNip(identifier: string | null | undefined) {
+  const raw = (identifier ?? "").trim();
+  if (!raw) return "-";
+  const digits = raw.replace(/\s+/g, "");
+  if (/^\d{18}$/.test(digits)) {
+    return `${digits.slice(0, 8)} ${digits.slice(8, 14)} ${digits.slice(14, 15)} ${digits.slice(15)}`;
+  }
+  return raw;
+}
+
+function getAttendanceSigners(participants: Participant[]): AttendanceSigners {
+  const attendanceParticipants = getAttendanceParticipants(participants);
+  const ketua = attendanceParticipants.find((participant) => participant.role === "guru" && participant.community_position === "ketua");
+  const sekretaris = attendanceParticipants.find((participant) => participant.role === "guru" && participant.community_position === "sekretaris");
+  const kepalaSekolah = attendanceParticipants.find((participant) => participant.role === "kepala_sekolah");
+  return {
+    ketua: { name: ketua?.full_name ?? "Nama Ketua Kombel", nip: formatNip(ketua?.login_identifier) },
+    sekretaris: { name: sekretaris?.full_name ?? "Nama Sekretaris Kombel", nip: formatNip(sekretaris?.login_identifier) },
+    kepalaSekolah: { name: kepalaSekolah?.full_name ?? "Nama Kepala Sekolah", nip: formatNip(kepalaSekolah?.login_identifier) },
+  };
+}
+
+function openAttendancePrintViewV2(
+  session: Session,
+  rows: string[][],
+  documentType: string,
+  attendanceColumnLabel = "Tanda Tangan",
+  signers: AttendanceSigners = {
+    ketua: { name: "Nama Ketua Kombel", nip: "-" },
+    sekretaris: { name: "Nama Sekretaris Kombel", nip: "-" },
+    kepalaSekolah: { name: "Nama Kepala Sekolah", nip: "-" },
+  }
+) {
   const printWindow = window.open("", "_blank");
   if (!printWindow) { window.alert("Izinkan pop-up browser untuk membuka dokumen daftar hadir."); return; }
   const rowMarkup = rows.map((row) => `<tr>${row.map((value) => `<td>${htmlEscape(value)}</td>`).join("")}</tr>`).join("");
   const printedAt = new Intl.DateTimeFormat("id-ID", { dateStyle: "long", timeStyle: "short" }).format(new Date());
   const link = "https://www.sdndukuhwaru01.web.id/komunitas-belajar";
-  printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8" /><title>${htmlEscape(`${documentType} pertemuan ke-${session.meeting_number}`)}</title><style>@page{size:A4 portrait;margin:14mm 14mm 17mm}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#173f70;font-family:Arial,Helvetica,sans-serif}.print-page{min-height:calc(297mm - 31mm);display:flex;flex-direction:column}.school-header{display:flex;align-items:center;gap:14px;padding-bottom:10px;border-bottom:2px solid #173f70}.school-header img{width:58px;height:58px;object-fit:contain}.school-heading{flex:1;text-align:center}.school-name,.school-unit-title{font-size:16px;font-weight:700;letter-spacing:.04em}.school-unit-title{margin-top:4px;color:#173f70}.document-title{margin:18px 0 14px;text-align:center;font-size:18px;font-weight:700;letter-spacing:.02em}.metadata{display:grid;grid-template-columns:94px 10px minmax(0,1fr) 100px 10px 190px;gap:6px 4px;margin-bottom:16px;font-size:11px}.metadata .label{font-weight:700;color:#536f92}.metadata .colon{font-weight:700;text-align:center;color:#536f92}.attendance-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}.attendance-table th,.attendance-table td{border:1px solid #8293a7;padding:7px 6px;vertical-align:middle}.attendance-table th{background:#eaf2fb;text-align:center;font-weight:700}.attendance-table th:nth-child(1),.attendance-table td:nth-child(1){width:8%;text-align:center}.attendance-table th:nth-child(2),.attendance-table td:nth-child(2){width:30%}.attendance-table th:nth-child(3),.attendance-table td:nth-child(3){width:20%}.attendance-table th:nth-child(4),.attendance-table td:nth-child(4){width:22%;height:34px}.attendance-table th:nth-child(5),.attendance-table td:nth-child(5){width:20%}.signature{width:220px;margin:22px 0 0 auto;text-align:center;font-size:11px;line-height:1.5}.signature-space{height:58px}.print-footer{display:flex;justify-content:space-between;gap:18px;margin-top:auto;padding-top:8px;border-top:1px solid #dbe6f5;color:#6683a6;font-size:9px}.print-footer .footer-copy{display:flex;flex-direction:column;gap:2px;font-style:italic}.print-footer a{color:#1264c5;text-decoration:none;white-space:nowrap;font-style:normal}@media print{.print-footer{position:fixed;left:0;right:0;bottom:0}}@media(max-width:640px){.metadata{grid-template-columns:92px 10px minmax(0,1fr)}.print-page{min-height:auto}.print-footer{position:static;flex-direction:column}.print-footer a{white-space:normal}}</style></head><body><main class="print-page"><header class="school-header"><img src="${htmlEscape(new URL("/logo.png", window.location.origin).href)}" alt="Logo sekolah" /><div class="school-heading"><div class="school-name">SD NEGERI DUKUHWARU 01</div><div class="school-unit-title">KOMUNITAS BELAJAR (KOMBEL)</div></div></header><h1 class="document-title">${htmlEscape(documentType.toUpperCase())}</h1><section class="metadata"><span class="label">Pertemuan ke</span><span class="colon">:</span><span>${htmlEscape(String(session.meeting_number))}</span><span class="label">Tanggal</span><span class="colon">:</span><span>${htmlEscape(formatAttendanceDate(session.event_date))}</span><span class="label">Materi Kegiatan</span><span class="colon">:</span><span>${htmlEscape(session.material_title || "-")}</span><span class="label">Tempat</span><span class="colon">:</span><span>${htmlEscape(session.location || "-")}</span></section><table class="attendance-table"><thead><tr><th>No.</th><th>Nama Peserta</th><th>Peran</th><th>${htmlEscape(attendanceColumnLabel)}</th><th>Keterangan</th></tr></thead><tbody>${rowMarkup}</tbody></table><section class="signature"><div>Mengetahui,</div><div>Ketua Kombel</div><div class="signature-space"></div><div>${htmlEscape(chairName)}</div></section><footer class="print-footer"><span class="footer-copy"><span>Dicetak ${htmlEscape(printedAt)}</span><span>Daftar hadir Kombel SD Negeri Dukuhwaru 01</span></span><a href="${link}">${link}</a></footer></main></body></html>`);
+  printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8" /><title>${htmlEscape(`${documentType} pertemuan ke-${session.meeting_number}`)}</title><style>@page{size:A4 portrait;margin:14mm 14mm 17mm}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#173f70;font-family:Arial,Helvetica,sans-serif}.print-page{min-height:calc(297mm - 31mm);display:flex;flex-direction:column}.school-header{display:flex;align-items:center;gap:14px;padding-bottom:10px;border-bottom:2px solid #173f70}.school-header img{width:58px;height:58px;object-fit:contain}.school-heading{flex:1;text-align:center}.school-name,.school-unit-title{font-size:16px;font-weight:700;letter-spacing:.04em}.school-unit-title{margin-top:4px;color:#173f70}.document-title{margin:18px 0 14px;text-align:center;font-size:18px;font-weight:700;letter-spacing:.02em}.metadata{display:grid;grid-template-columns:94px 10px minmax(0,1fr) 100px 10px 190px;gap:6px 4px;margin-bottom:16px;font-size:11px}.metadata .label{font-weight:700;color:#536f92}.metadata .colon{font-weight:700;text-align:center;color:#536f92}.attendance-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}.attendance-table th,.attendance-table td{border:1px solid #8293a7;padding:7px 6px;vertical-align:middle}.attendance-table th{background:#eaf2fb;text-align:center;font-weight:700}.attendance-table th:nth-child(1),.attendance-table td:nth-child(1){width:8%;text-align:center}.attendance-table th:nth-child(2),.attendance-table td:nth-child(2){width:30%}.attendance-table th:nth-child(3),.attendance-table td:nth-child(3){width:20%}.attendance-table th:nth-child(4),.attendance-table td:nth-child(4){width:22%;height:34px}.attendance-table th:nth-child(5),.attendance-table td:nth-child(5){width:20%}.signature-block{margin:24px 0 18px;font-size:11px;line-height:1.45;break-inside:avoid;page-break-inside:avoid}.signature-row{display:grid;grid-template-columns:1fr 1fr;gap:32px;align-items:start}.signature-box{text-align:center}.signature-space{height:56px}.signature-name{font-weight:700}.signature-center{margin:18px auto 0;max-width:260px;text-align:center}.print-footer{display:flex;justify-content:space-between;gap:18px;margin-top:auto;padding-top:8px;border-top:1px solid #dbe6f5;color:#6683a6;font-size:9px}.print-footer .footer-copy{display:flex;flex-direction:column;gap:2px;font-style:italic}.print-footer a{color:#1264c5;text-decoration:none;white-space:nowrap;font-style:normal}@media print{.print-page{padding-bottom:28px}.print-footer{position:fixed;left:0;right:0;bottom:0}}@media(max-width:640px){.metadata{grid-template-columns:92px 10px minmax(0,1fr)}.print-page{min-height:auto}.signature-row{gap:16px}.print-footer{position:static;flex-direction:column}.print-footer a{white-space:normal}}</style></head><body><main class="print-page"><header class="school-header"><img src="${htmlEscape(new URL("/logo.png", window.location.origin).href)}" alt="Logo sekolah" /><div class="school-heading"><div class="school-name">SD NEGERI DUKUHWARU 01</div><div class="school-unit-title">KOMUNITAS BELAJAR (KOMBEL)</div></div></header><h1 class="document-title">${htmlEscape(documentType.toUpperCase())}</h1><section class="metadata"><span class="label">Pertemuan ke</span><span class="colon">:</span><span>${htmlEscape(String(session.meeting_number))}</span><span class="label">Tanggal</span><span class="colon">:</span><span>${htmlEscape(formatAttendanceDate(session.event_date))}</span><span class="label">Materi Kegiatan</span><span class="colon">:</span><span>${htmlEscape(session.material_title || "-")}</span><span class="label">Tempat</span><span class="colon">:</span><span>${htmlEscape(session.location || "-")}</span></section><table class="attendance-table"><thead><tr><th>No.</th><th>Nama Peserta</th><th>Peran</th><th>${htmlEscape(attendanceColumnLabel)}</th><th>Keterangan</th></tr></thead><tbody>${rowMarkup}</tbody></table><section class="signature-block"><div class="signature-row"><div class="signature-box"><div>Ketua</div><div class="signature-space"></div><div class="signature-name">${htmlEscape(signers.ketua.name)}</div><div>NIP. ${htmlEscape(signers.ketua.nip)}</div></div><div class="signature-box"><div>Sekretaris</div><div class="signature-space"></div><div class="signature-name">${htmlEscape(signers.sekretaris.name)}</div><div>NIP. ${htmlEscape(signers.sekretaris.nip)}</div></div></div><div class="signature-center"><div>Mengetahui,</div><div>Kepala SD Negeri Dukuhwaru 01</div><div class="signature-space"></div><div class="signature-name">${htmlEscape(signers.kepalaSekolah.name)}</div><div>NIP. ${htmlEscape(signers.kepalaSekolah.nip)}</div></div></section><footer class="print-footer"><span class="footer-copy"><span>Dicetak ${htmlEscape(printedAt)}</span><span>Daftar hadir Kombel SD Negeri Dukuhwaru 01</span></span><a href="${link}">${link}</a></footer></main></body></html>`);
   printWindow.document.close(); printWindow.focus(); window.setTimeout(() => printWindow.print(), 350);
 }
 

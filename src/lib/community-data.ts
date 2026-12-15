@@ -253,8 +253,8 @@ export async function getPublicCommunityContent(): Promise<PublicCommunityConten
     const { data: taskSubmissions } = taskIds.length
       ? await admin.from("kb_submissions").select("requirement_id, teacher_profile_id").in("requirement_id", taskIds)
       : { data: [] as Array<{ requirement_id: string; teacher_profile_id: string }> };
-    const { data: activeParticipants } = await admin.from("kb_profiles").select("id, role, community_position").eq("is_active", true).neq("role", "pengawas_dabin").neq("role", "super_admin");
-    const requiredParticipants = (activeParticipants ?? []).filter((participant) => participant.role === "kepala_sekolah" || (participant.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(participant.community_position ?? "")));
+    const { data: activeParticipants } = await admin.from("kb_profiles").select("id, role, community_position").eq("is_active", true).neq("role", "super_admin");
+    const requiredParticipants = (activeParticipants ?? []).filter((participant) => participant.role === "pengawas_dabin" || participant.role === "kepala_sekolah" || (participant.role === "guru" && ["ketua", "sekretaris", "anggota"].includes(participant.community_position ?? "")));
     const participantIds = new Set(requiredParticipants.map((participant) => participant.id));
     const participantCount = requiredParticipants.length;
     const taskParticipantCount = (activeParticipants ?? []).filter((participant) => participant.role === "guru").length;

@@ -231,7 +231,7 @@ export async function getRoleMenuBadges(profile: KbProfile, view: DashboardView,
   }
 
   // Attendance badge: only query sessions currently active right now
-  if (view === "ketua" || view === "sekretaris" || view === "anggota" || view === "ks") {
+  if (view === "ketua" || view === "sekretaris" || view === "anggota" || view === "ks" || view === "pengawas") {
     const now = new Date().toISOString();
     const [{ data: activeSessions }, { data: records }] = await Promise.all([
       admin.from("kb_attendance_sessions").select("id").lte("active_from", now).gte("active_until", now),
