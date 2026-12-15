@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { createClient, supabaseConfigured } from "@/lib/supabase/client";
 import { ProgressBarToast } from "@/components/community/account-security";
+import type { InitialSubmissionsPayload } from "@/components/community/community-workspace";
 
 export type Requirement = {
   id: string;
@@ -168,11 +169,11 @@ export function StatusBadge({ status, plain = false }: { status: string; plain?:
   );
 }
 
-export function ReviewManager({ canReview }: { canReview: boolean }) {
-  const [requirements, setRequirements] = useState<Requirement[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [participants, setParticipants] = useState<TeacherParticipant[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string>("");
+export function ReviewManager({ canReview, initialData }: { canReview: boolean; initialData?: InitialSubmissionsPayload }) {
+  const [requirements, setRequirements] = useState<Requirement[]>(() => initialData?.requirements ?? []);
+  const [submissions, setSubmissions] = useState<Submission[]>(() => initialData?.submissions ?? []);
+  const [participants, setParticipants] = useState<TeacherParticipant[]>(() => initialData?.participants ?? []);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(() => initialData?.requirements?.[0]?.id ?? "");
 
   // Filters
   const [searchGuru, setSearchGuru] = useState("");
@@ -199,8 +200,8 @@ export function ReviewManager({ canReview }: { canReview: boolean }) {
   const [openingDocId, setOpeningDocId] = useState("");
 
   const [toastMessage, setToastMessage] = useState<{ title: string; message: string } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(!initialData);
+  const [loadError, setLoadError] = useState(() => initialData?.error ?? "");
 
   const loadData = useCallback(async () => {
     try {
@@ -233,21 +234,28 @@ export function ReviewManager({ canReview }: { canReview: boolean }) {
   }, []);
 
   useEffect(() => {
+    if (initialData) return;
     void loadData();
-  }, [loadData]);
+  }, [initialData, loadData]);
 
   // Real-time synchronization
   useEffect(() => {
     if (!supabaseConfigured()) return;
+    let debounceTimer: number | undefined;
+    const scheduleLoad = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => void loadData(), 500);
+    };
     const supabase = createClient();
     const channel = supabase
       .channel("kb-review-manager-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, () => void loadData())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, () => void loadData())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_document_requirements" }, () => void loadData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_document_requirements" }, scheduleLoad)
       .subscribe();
 
     return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       void supabase.removeChannel(channel);
     };
   }, [loadData]);

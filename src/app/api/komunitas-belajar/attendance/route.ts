@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createKbAdminClient, getCurrentKbProfile } from "@/lib/kb/auth";
 import { scheduleAttendanceReminders } from "@/lib/kb/notifications";
+import { getAttendanceWorkspaceData } from "@/lib/kb/workspace-data";
 
 const createSchema = z.object({
   action: z.literal("create_session"),
@@ -34,58 +35,13 @@ export async function GET() {
   const profile = await getCurrentKbProfile();
   if (!profile) return NextResponse.json({ error: "Sesi tidak ditemukan." }, { status: 401 });
   const admin = createKbAdminClient();
-  const [{ data: sessions, error }, { data: materials }, { data: participants }] = await Promise.all([
-    admin.from("kb_attendance_sessions").select("id, title, meeting_number, event_date, location, notes, material_entry_id, active_from, active_until, created_by, created_at, attendance_file_path, attendance_file_name, attendance_file_mime_type").order("event_date", { ascending: false }).order("created_at", { ascending: false }),
-    admin.from("kb_community_entries").select("id, title, body, created_at").eq("menu_key", "materi").eq("is_published", true).order("created_at", { ascending: false }),
-    admin.from("kb_profiles").select("id, full_name, login_identifier, teacher_type, teaching_grade, role, community_position").in("role", ["guru", "kepala_sekolah", "pengawas_dabin"]).eq("is_active", true).order("full_name", { ascending: true }),
-  ]);
-  if (error) return NextResponse.json({ error: "Data kehadiran belum dapat dimuat. Terapkan migrasi menu komunitas terlebih dahulu." }, { status: 503 });
-  const ids = (sessions ?? []).map((session) => session.id);
-  const { data: records } = ids.length ? await admin.from("kb_attendance_records").select("id, session_id, profile_id, status, note, marked_at").in("session_id", ids) : { data: [] };
-  const profileIds = [...new Set((records ?? []).map((record) => record.profile_id))];
-  const { data: profiles } = profileIds.length ? await admin.from("kb_profiles").select("id, full_name, login_identifier, teacher_type, teaching_grade, role, community_position").in("id", profileIds) : { data: [] };
-
-  const profileMap = new Map((profiles ?? []).map((p) => [p.id, p]));
-  const materialMap = new Map((materials ?? []).map((m) => [m.id, m.title]));
-
-  // Efficiently generate signed URLs only for sessions that actually have a file
-  const sessionsWithFiles = (sessions ?? []).filter((s) => Boolean(s.attendance_file_path));
-  const fileUrlMap = new Map<string, string>();
-  if (sessionsWithFiles.length) {
-    await Promise.all(
-      sessionsWithFiles.map(async (s) => {
-        if (!s.attendance_file_path) return;
-        const result = await admin.storage.from("kb-administrasi").createSignedUrl(s.attendance_file_path, 3600);
-        if (result.data?.signedUrl) fileUrlMap.set(s.attendance_file_path, result.data.signedUrl);
-      })
-    );
-  }
-
-  // Group records by session_id in a Map for instant O(1) grouping
-  const recordsBySession = new Map<string, Array<{ id: string; session_id: string; profile_id: string; status: string; note: string; marked_at: string; profile: unknown; profile_name: string }>>();
-  for (const record of records ?? []) {
-    const list = recordsBySession.get(record.session_id) ?? [];
-    const prof = profileMap.get(record.profile_id) ?? null;
-    list.push({
-      ...record,
-      profile: prof,
-      profile_name: prof?.full_name ?? "Anggota",
-    });
-    recordsBySession.set(record.session_id, list);
-  }
-
-  const hydratedSessions = (sessions ?? []).map((session) => ({
-    ...session,
-    attendance_file_url: session.attendance_file_path ? fileUrlMap.get(session.attendance_file_path) ?? null : null,
-    material_title: (session.material_entry_id ? materialMap.get(session.material_entry_id) : null) ?? "Materi kegiatan",
-    records: recordsBySession.get(session.id) ?? [],
-  }));
-
+  const data = await getAttendanceWorkspaceData(admin, profile.id);
+  if (data.error) return NextResponse.json({ error: data.error }, { status: 503 });
   return NextResponse.json({
-    materials: materials ?? [],
-    participants: participants ?? [],
-    sessions: hydratedSessions,
-    current_profile_id: profile.id,
+    materials: data.materials,
+    participants: data.participants,
+    sessions: data.sessions,
+    current_profile_id: data.current_profile_id,
   });
 }
 
@@ -173,6 +129,7 @@ export async function PATCH(request: Request) {
   if (!material) return NextResponse.json({ error: "Materi kegiatan wajib dipilih." }, { status: 400 });
   const { data, error } = await admin.from("kb_attendance_sessions").update({ material_entry_id: material.id, event_date: parsed.data.event_date, active_from: parsed.data.active_from, active_until: parsed.data.active_until, location: parsed.data.location, notes: parsed.data.notes, title: `Pertemuan ke-${session.meeting_number} - ${material.title}`.slice(0, 180), updated_at: new Date().toISOString() }).eq("id", session.id).select("id, title, meeting_number, event_date, location, notes, material_entry_id, active_from, active_until, created_by, created_at, attendance_file_path, attendance_file_name, attendance_file_mime_type").single();
   if (error || !data) return NextResponse.json({ error: "Daftar hadir gagal diperbarui." }, { status: 503 });
+  await scheduleAttendanceReminders(admin, data);
   return NextResponse.json({ session: { ...data, material_title: material.title, records: [] } });
 }
 

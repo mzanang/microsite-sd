@@ -4,17 +4,42 @@ import Image from "next/image";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { type ComponentType, ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, BookOpen, CalendarCheck2, ChevronRight, ClipboardCheck, FileText, Home, Image as ImageIcon, LogOut, Menu, MessageCircle, PanelLeftClose, PanelLeftOpen, Paperclip, Settings, ShieldCheck, Star, UsersRound, X, type LucideProps } from "lucide-react";
-import { CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { KbProfile } from "@/lib/kb/auth";
 import type { DashboardView, RoleDashboardData } from "@/lib/kb/dashboard-data";
 import { NotificationBell } from "@/components/community/notification-bell";
 import type { WorkspaceProps } from "@/components/community/community-workspace";
 import { createClient, supabaseConfigured } from "@/lib/supabase/client";
-import { AccountSecurityDialog } from "@/components/community/account-security";
 
-const LazyCommunityWorkspace = dynamic(() => import("@/components/community/community-workspace").then((module) => module.CommunityWorkspace), { ssr: false, loading: () => null });
+const LazyAccountSecurityDialog = dynamic(
+  () => import("@/components/community/account-security").then((module) => module.AccountSecurityDialog),
+  { ssr: false }
+);
+
+const LazyDashboardActivityCharts = dynamic(
+  () => import("@/components/community/dashboard-charts").then((module) => module.DashboardActivityCharts),
+  {
+    loading: () => (
+      <section className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,.8fr)]" aria-hidden="true">
+        <div className="h-[340px] animate-pulse rounded-2xl border border-[#dbe6f5] bg-white p-6" />
+        <div className="h-[340px] animate-pulse rounded-2xl border border-[#dbe6f5] bg-white p-6" />
+      </section>
+    ),
+  }
+);
+
+const LazyCommunityWorkspace = dynamic(
+  () => import("@/components/community/community-workspace").then((module) => module.CommunityWorkspace),
+  {
+    loading: () => (
+      <div className="space-y-5" aria-busy="true" aria-label="Memuat ruang kerja">
+        <div className="h-32 animate-pulse rounded-2xl border border-[#dbe6f5] bg-white" />
+        <div className="h-80 animate-pulse rounded-2xl border border-[#dbe6f5] bg-white" />
+      </div>
+    ),
+  }
+);
 
 export function CommunityWorkspaceLoader(props: WorkspaceProps) {
   return <LazyCommunityWorkspace {...props} />;
@@ -50,9 +75,8 @@ const roleConfig: Record<DashboardView, { label: string; groups: MenuGroup[] }> 
     label: "Ketua Kombel",
     groups: [
       { items: [{ key: "dashboard", label: "Dashboard", href: "/komunitas-belajar/ketua/dashboard", icon: Home }] },
-      { label: "KEGIATAN KOMUNITAS", items: [{ key: "upload_sk", label: "Upload SK", href: workspaceHref("upload_sk"), icon: FileText }, { key: "materi", label: "Materi Kegiatan", href: workspaceHref("materi"), icon: BookOpen }, { key: "dokumentasi", label: "Dokumentasi", href: workspaceHref("dokumentasi"), icon: ImageIcon }, { key: "praktik_baik", label: "Praktik Baik", href: workspaceHref("praktik_baik"), icon: Star }, { key: "forum", label: "Forum Diskusi", href: workspaceHref("forum"), icon: MessageCircle }, { key: "tugas_kombel", permissionKey: "upload_tugas", label: "Tugas Kombel", href: workspaceHref("tugas_kombel"), icon: ClipboardCheck }] },
+      { label: "KEGIATAN KOMUNITAS", items: [{ key: "upload_sk", label: "Upload SK", href: workspaceHref("upload_sk"), icon: FileText }, { key: "materi", label: "Materi Kegiatan", href: workspaceHref("materi"), icon: BookOpen }, { key: "daftar_hadir", label: "Daftar Hadir", href: workspaceHref("daftar_hadir"), icon: CalendarCheck2 }, { key: "dokumentasi", label: "Dokumentasi", href: workspaceHref("dokumentasi"), icon: ImageIcon }, { key: "praktik_baik", label: "Praktik Baik", href: workspaceHref("praktik_baik"), icon: Star }, { key: "forum", label: "Forum Diskusi", href: workspaceHref("forum"), icon: MessageCircle }, { key: "tugas_kombel", permissionKey: "upload_tugas", label: "Tugas Kombel", href: workspaceHref("tugas_kombel"), icon: ClipboardCheck }] },
       { label: "MANAJEMEN TUGAS", items: [{ key: "memberikan_tugas", label: "Buat Tugas Kombel", href: workspaceHref("memberikan_tugas"), icon: ClipboardCheck }, { key: "pengumpulan_anggota", permissionKey: "upload_tugas", label: "Tugas Masuk", href: workspaceHref("pengumpulan_anggota"), icon: UsersRound }] },
-      { label: "MONITORING", items: [{ key: "daftar_hadir", label: "Daftar Hadir", href: workspaceHref("daftar_hadir"), icon: CalendarCheck2 }] },
       { items: [{ key: "profil", label: "Profil Saya", href: workspaceHref("profil"), icon: Settings }] },
     ],
   },
@@ -60,9 +84,8 @@ const roleConfig: Record<DashboardView, { label: string; groups: MenuGroup[] }> 
     label: "Sekretaris Kombel",
     groups: [
       { items: [{ key: "dashboard", label: "Dashboard", href: "/komunitas-belajar/sekretaris/dashboard", icon: Home }] },
-      { label: "KEGIATAN KOMUNITAS", items: [{ key: "upload_sk", label: "Upload SK", href: workspaceHref("upload_sk"), icon: FileText }, { key: "materi", label: "Materi Kegiatan", href: workspaceHref("materi"), icon: BookOpen }, { key: "dokumentasi", label: "Dokumentasi", href: workspaceHref("dokumentasi"), icon: ImageIcon }, { key: "praktik_baik", label: "Praktik Baik", href: workspaceHref("praktik_baik"), icon: Star }, { key: "forum", label: "Forum Diskusi", href: workspaceHref("forum"), icon: MessageCircle }, { key: "tugas_kombel", permissionKey: "upload_tugas", label: "Tugas Kombel", href: workspaceHref("tugas_kombel"), icon: ClipboardCheck }] },
+      { label: "KEGIATAN KOMUNITAS", items: [{ key: "upload_sk", label: "Upload SK", href: workspaceHref("upload_sk"), icon: FileText }, { key: "materi", label: "Materi Kegiatan", href: workspaceHref("materi"), icon: BookOpen }, { key: "daftar_hadir", label: "Daftar Hadir", href: workspaceHref("daftar_hadir"), icon: CalendarCheck2 }, { key: "dokumentasi", label: "Dokumentasi", href: workspaceHref("dokumentasi"), icon: ImageIcon }, { key: "praktik_baik", label: "Praktik Baik", href: workspaceHref("praktik_baik"), icon: Star }, { key: "forum", label: "Forum Diskusi", href: workspaceHref("forum"), icon: MessageCircle }, { key: "tugas_kombel", permissionKey: "upload_tugas", label: "Tugas Kombel", href: workspaceHref("tugas_kombel"), icon: ClipboardCheck }] },
       { label: "MANAJEMEN TUGAS", items: [{ key: "memberikan_tugas", label: "Buat Tugas Kombel", href: workspaceHref("memberikan_tugas"), icon: ClipboardCheck }, { key: "pengumpulan_anggota", permissionKey: "upload_tugas", label: "Tugas Masuk", href: workspaceHref("pengumpulan_anggota"), icon: UsersRound }] },
-      { label: "MONITORING", items: [{ key: "daftar_hadir", label: "Daftar Hadir", href: workspaceHref("daftar_hadir"), icon: CalendarCheck2 }] },
       { items: [{ key: "profil", label: "Profil Saya", href: workspaceHref("profil"), icon: Settings }] },
     ],
   },
@@ -106,8 +129,33 @@ export function RoleDashboardShell({ profile, view, data, children, pageTitle = 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [menuBadges, setMenuBadges] = useState(data.menuBadges);
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const config = { ...roleConfig[view], groups: roleConfig[view].groups.map((group) => ({ ...group, items: group.items.map((item) => { const count = menuBadges[item.key] ?? menuBadges[item.permissionKey ?? ""] ?? 0; if (!count) return item; const Icon = item.icon; const BadgeIcon = (props: LucideProps) => <span className="relative inline-flex"><Icon {...props} /><span className="absolute -right-2 -top-2 inline-flex min-w-4 items-center justify-center rounded-full bg-[#ef3340] px-1 text-[9px] font-extrabold leading-4 text-white">{count > 99 ? "99+" : count}</span></span>; return { ...item, icon: BadgeIcon }; }) })) };
-  const allowedMenus = new Map(data.permissions.map((permission) => [permission.menu_key, permission.access_level]));
+  const config = useMemo(
+    () => ({
+      ...roleConfig[view],
+      groups: roleConfig[view].groups.map((group) => ({
+        ...group,
+        items: group.items.map((item) => {
+          const count = menuBadges[item.key] ?? menuBadges[item.permissionKey ?? ""] ?? 0;
+          if (!count) return item;
+          const Icon = item.icon;
+          const BadgeIcon = (props: LucideProps) => (
+            <span className="relative inline-flex">
+              <Icon {...props} />
+              <span className="absolute -right-2 -top-2 inline-flex min-w-4 items-center justify-center rounded-full bg-[#ef3340] px-1 text-[9px] font-extrabold leading-4 text-white">
+                {count > 99 ? "99+" : count}
+              </span>
+            </span>
+          );
+          return { ...item, icon: BadgeIcon };
+        }),
+      })),
+    }),
+    [view, menuBadges]
+  );
+  const allowedMenus = useMemo(
+    () => new Map(data.permissions.map((permission) => [permission.menu_key, permission.access_level])),
+    [data.permissions]
+  );
 
   // Dynamically derive current page title & description when inside workspace routes
   const currentMenuKey = pathname?.startsWith("/komunitas-belajar/ruang/")
@@ -120,22 +168,33 @@ export function RoleDashboardShell({ profile, view, data, children, pageTitle = 
   useEffect(() => setMenuBadges(data.menuBadges), [data.menuBadges]);
 
   useEffect(() => {
+    let debounceTimer: number | undefined;
     const refreshBadges = async () => {
       const response = await fetch("/api/komunitas-belajar/menu-badges", { cache: "no-store" });
       const body = await response.json().catch(() => ({}));
       if (response.ok) setMenuBadges(body.badges ?? {});
     };
+    const scheduleRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => void refreshBadges(), 600);
+    };
     const interval = window.setInterval(() => void refreshBadges(), 60_000);
     if (!supabaseConfigured()) return () => window.clearInterval(interval);
     const supabase = createClient();
     const channel = supabase.channel(`kb-sidebar-badges-${profile.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, () => void refreshBadges())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, () => void refreshBadges())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_records" }, () => void refreshBadges())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_sessions" }, () => void refreshBadges())
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_records" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_sessions" }, scheduleRefresh)
       .subscribe();
-    return () => { window.clearInterval(interval); void supabase.removeChannel(channel); };
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      window.clearInterval(interval);
+      void supabase.removeChannel(channel);
+    };
   }, [profile.id]);
+
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   useEffect(() => {
     function closeOnOutsideClick(event: MouseEvent) { if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) setProfileOpen(false); }
@@ -165,7 +224,7 @@ export function RoleDashboardShell({ profile, view, data, children, pageTitle = 
         allowedMenus={allowedMenus}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileOpen}
-        onClose={() => setMobileOpen(false)}
+        onClose={closeMobile}
       />
       <div className={`transition-[padding] duration-200 ${sidebarCollapsed ? "lg:pl-[84px]" : "lg:pl-[282px]"}`}>
         <header className="sticky top-0 z-30 border-b border-[#dbe6f5] bg-white/95 backdrop-blur">
@@ -273,12 +332,12 @@ export function RoleDashboardShell({ profile, view, data, children, pageTitle = 
           {children}
         </main>
       </div>
-      <AccountSecurityDialog profile={profile} open={securityOpen} onOpenChange={setSecurityOpen} />
+      {securityOpen && <LazyAccountSecurityDialog profile={profile} open={securityOpen} onOpenChange={setSecurityOpen} />}
     </div>
   );
 }
 
-function Sidebar({ config, allowedMenus, collapsed, mobileOpen, onClose }: { config: typeof roleConfig[DashboardView]; allowedMenus: Map<string, string>; collapsed: boolean; mobileOpen: boolean; onClose: () => void }) {
+const Sidebar = memo(function Sidebar({ config, allowedMenus, collapsed, mobileOpen, onClose }: { config: typeof roleConfig[DashboardView]; allowedMenus: Map<string, string>; collapsed: boolean; mobileOpen: boolean; onClose: () => void }) {
   const pathname = usePathname();
 
   return (
@@ -375,7 +434,7 @@ function Sidebar({ config, allowedMenus, collapsed, mobileOpen, onClose }: { con
       </aside>
     </>
   );
-}
+});
 
 function DashboardContent({ profile, view, data }: { profile: KbProfile; view: DashboardView; data: RoleDashboardData }) {
   return <><section className="rounded-xl border border-[#cfe0f5] bg-white px-5 py-4 shadow-sm"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Aktivitas komunitas</p><p className="mt-1 text-lg font-extrabold text-[#173f70]">Ringkasan untuk {profile.full_name}</p><p className="mt-1 text-sm text-[#6683a6]">Data statistik mengikuti aktivitas akun dan kewenangan peran Anda.</p></section><DashboardContentBody profile={profile} view={view} data={data} /></>;
@@ -390,7 +449,7 @@ function maskIdentifier(identifier?: string | null): string {
 
 function DashboardContentBody({ profile, view, data }: { profile: KbProfile; view: DashboardView; data: RoleDashboardData }) {
   const statusTotal = data.status.reduce((sum, item) => sum + item.value, 0);
-  return <><section className="relative overflow-hidden rounded-2xl bg-[#075bc5] px-6 py-7 text-white shadow-[0_12px_30px_rgba(15,91,197,.18)] sm:px-9 sm:py-8"><div className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(4,77,174,.95),rgba(5,100,211,.72),rgba(5,100,211,.2))]" /><div className="pointer-events-none absolute inset-0 bg-cover bg-right opacity-25" style={{ backgroundImage: "url('/bg_kombel.webp')" }} /><div className="relative max-w-3xl"><div className="flex items-center gap-3"><BookOpen size={40} strokeWidth={1.8} aria-hidden="true" /><div><p className="text-xs font-bold uppercase tracking-[.18em] text-white/75">Komunitas Belajar Guru</p><h2 className="mt-1 text-2xl font-extrabold leading-tight sm:text-3xl">{view === "anggota" ? `Selamat datang, ${profile.full_name}` : "Komunitas Belajar Guru"}</h2></div></div><p className="mt-4 max-w-2xl text-sm leading-6 text-white/80">{view === "anggota" ? "Selesaikan tugas, ikuti kegiatan, dan pantau perkembangan administrasi Anda." : "Bersama belajar, berbagi, dan berinovasi untuk pendidikan yang lebih baik."}</p></div></section><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{data.stats.map((stat) => <article key={stat.label} className={`rounded-2xl border border-white/70 p-5 shadow-[0_8px_22px_rgba(23,83,158,.06)] ${toneClasses[stat.tone]}`}><div className="flex items-center justify-between gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/75"><BarChart3 size={22} aria-hidden="true" /></span><p className="text-3xl font-extrabold tracking-tight">{stat.value}</p></div><p className="mt-4 text-sm font-bold">{stat.label}</p></article>)}</section><section id="statistics" className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,.8fr)]"><article className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Aktivitas komunitas</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">Pengumpulan dan pemeriksaan</h2></div><span className="rounded-lg bg-[#edf4ff] px-3 py-2 text-xs font-bold text-[#1264c5]">6 bulan terakhir</span></div><div className="mt-5 h-[250px] w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={data.chart} margin={{ top: 8, right: 8, bottom: 4, left: -20 }}><CartesianGrid stroke="#e6eef8" vertical={false} /><XAxis dataKey="month" tick={{ fill: "#6683a6", fontSize: 12 }} axisLine={false} tickLine={false} /><YAxis allowDecimals={false} tick={{ fill: "#6683a6", fontSize: 12 }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #dbe6f5", fontSize: 12 }} /><Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} /><Line type="monotone" dataKey="submissions" name="Pengumpulan" stroke="#1473e6" strokeWidth={3} dot={{ r: 4, fill: "#1473e6" }} /><Line type="monotone" dataKey="reviewed" name="Pemeriksaan" stroke="#16b979" strokeWidth={3} dot={{ r: 4, fill: "#16b979" }} /></LineChart></ResponsiveContainer></div></article><article id="status" className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Ringkasan status</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">Status pengumpulan</h2><div className="mt-3 h-[190px] w-full"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={data.status} dataKey="value" nameKey="name" innerRadius={54} outerRadius={78} paddingAngle={3}>{data.status.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie><Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #dbe6f5", fontSize: 12 }} /></PieChart></ResponsiveContainer></div><p className="-mt-28 text-center text-2xl font-extrabold text-[#102d62]">{statusTotal}</p><p className="mt-20 text-center text-xs font-semibold text-[#6683a6]">Total data terukur</p><div className="mt-4 space-y-2">{data.status.map((item) => <div key={item.name} className="flex items-center justify-between gap-3 text-xs"><span className="flex items-center gap-2 font-semibold text-[#34577f]"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />{item.name}</span><span className="font-extrabold text-[#102d62]">{item.value}</span></div>)}</div></article></section><section id="activities" className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]"><article id="members" className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Aktivitas terbaru</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">Perkembangan komunitas</h2></div><span className="text-xs font-semibold text-[#6683a6]">{data.scopeNote}</span></div>{data.activities.length ? <div className="mt-5 divide-y divide-[#edf2f8]">{data.activities.map((activity, index) => <div key={`${activity.title}-${activity.date}-${index}`} className="flex gap-3 py-4 first:pt-0"><span className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f1ff] text-[#1264c5]"><ClipboardCheck size={17} aria-hidden="true" /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><p className="text-sm font-bold text-[#173f70]">{activity.title}</p><time className="text-xs font-semibold text-[#6683a6]">{activity.date}</time></div><p className="mt-1 text-xs leading-5 text-[#6683a6]">{activity.description}</p><span className="mt-2 inline-flex rounded-md bg-[#edf4ff] px-2 py-1 text-[11px] font-bold text-[#1264c5]">{activity.status}</span></div></div>)}</div> : <EmptyState title="Belum ada aktivitas" description="Aktivitas akan muncul setelah ada pengumpulan atau pemeriksaan yang tersimpan." />}</article><article id="profile" className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Profil akses</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">{profile.full_name}</h2><div className="mt-5 space-y-3 text-sm"><InfoRow label="Peran" value={roleConfig[view].label} /><InfoRow label="Identitas" value={maskIdentifier(profile.login_identifier)} /><InfoRow label="Status" value={profile.is_active ? "Aktif" : "Nonaktif"} /></div><Link href="/komunitas-belajar/keamanan-akun" className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#bfd2e8] px-4 text-sm font-bold text-[#1264c5] hover:border-[#1970d2] hover:bg-[#edf4ff]">Keamanan Akun & Ubah Password <ChevronRight size={16} /></Link></article></section></>;
+  return <><section className="relative overflow-hidden rounded-2xl bg-[#075bc5] px-6 py-7 text-white shadow-[0_12px_30px_rgba(15,91,197,.18)] sm:px-9 sm:py-8"><div className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(4,77,174,.95),rgba(5,100,211,.72),rgba(5,100,211,.2))]" /><div className="pointer-events-none absolute inset-0 bg-cover bg-right opacity-25" style={{ backgroundImage: "url('/bg_kombel.webp')" }} /><div className="relative max-w-3xl"><div className="flex items-center gap-3"><BookOpen size={40} strokeWidth={1.8} aria-hidden="true" /><div><p className="text-xs font-bold uppercase tracking-[.18em] text-white/75">Komunitas Belajar Guru</p><h2 className="mt-1 text-2xl font-extrabold leading-tight sm:text-3xl">{view === "anggota" ? `Selamat datang, ${profile.full_name}` : "Komunitas Belajar Guru"}</h2></div></div><p className="mt-4 max-w-2xl text-sm leading-6 text-white/80">{view === "anggota" ? "Selesaikan tugas, ikuti kegiatan, dan pantau perkembangan administrasi Anda." : "Bersama belajar, berbagi, dan berinovasi untuk pendidikan yang lebih baik."}</p></div></section><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{data.stats.map((stat) => <article key={stat.label} className={`rounded-2xl border border-white/70 p-5 shadow-[0_8px_22px_rgba(23,83,158,.06)] ${toneClasses[stat.tone]}`}><div className="flex items-center justify-between gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/75"><BarChart3 size={22} aria-hidden="true" /></span><p className="text-3xl font-extrabold tracking-tight">{stat.value}</p></div><p className="mt-4 text-sm font-bold">{stat.label}</p></article>)}</section><LazyDashboardActivityCharts chart={data.chart} status={data.status} statusTotal={statusTotal} /><section id="activities" className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]"><article id="members" className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Aktivitas terbaru</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">Perkembangan komunitas</h2></div><span className="text-xs font-semibold text-[#6683a6]">{data.scopeNote}</span></div>{data.activities.length ? <div className="mt-5 divide-y divide-[#edf2f8]">{data.activities.map((activity, index) => <div key={`${activity.title}-${activity.date}-${index}`} className="flex gap-3 py-4 first:pt-0"><span className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f1ff] text-[#1264c5]"><ClipboardCheck size={17} aria-hidden="true" /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><p className="text-sm font-bold text-[#173f70]">{activity.title}</p><time className="text-xs font-semibold text-[#6683a6]">{activity.date}</time></div><p className="mt-1 text-xs leading-5 text-[#6683a6]">{activity.description}</p><span className="mt-2 inline-flex rounded-md bg-[#edf4ff] px-2 py-1 text-[11px] font-bold text-[#1264c5]">{activity.status}</span></div></div>)}</div> : <EmptyState title="Belum ada aktivitas" description="Aktivitas akan muncul setelah ada pengumpulan atau pemeriksaan yang tersimpan." />}</article><article id="profile" className="rounded-2xl border border-[#dbe6f5] bg-white p-5 shadow-[0_8px_22px_rgba(23,83,158,.05)] sm:p-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1970d2]">Profil akses</p><h2 className="mt-1 text-xl font-extrabold text-[#102d62]">{profile.full_name}</h2><div className="mt-5 space-y-3 text-sm"><InfoRow label="Peran" value={roleConfig[view].label} /><InfoRow label="Identitas" value={maskIdentifier(profile.login_identifier)} /><InfoRow label="Status" value={profile.is_active ? "Aktif" : "Nonaktif"} /></div><Link href="/komunitas-belajar/keamanan-akun" className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#bfd2e8] px-4 text-sm font-bold text-[#1264c5] hover:border-[#1970d2] hover:bg-[#edf4ff]">Keamanan Akun & Ubah Password <ChevronRight size={16} /></Link></article></section></>;
 }
 
 function InfoRow({ label, value }: { label: string; value: string }) { return <div className="flex items-center justify-between gap-4 border-b border-[#edf2f8] pb-3"><span className="text-[#6683a6]">{label}</span><span className="text-right font-bold text-[#173f70]">{value}</span></div>; }

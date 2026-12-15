@@ -1,6 +1,5 @@
-import { DashboardSkeleton } from "@/components/community/dashboard-skeleton";
+import { DashboardPageSkeleton } from "@/components/community/workspace-skeletons";
 
-export default function Loading() {
-  return <DashboardSkeleton />;
+export default function KetuaDashboardLoading() {
+  return <DashboardPageSkeleton />;
 }
-

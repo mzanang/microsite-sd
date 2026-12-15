@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { createClient, supabaseConfigured } from "@/lib/supabase/client";
 import { StatusBadge } from "@/components/community/review-manager";
+import type { InitialSubmissionsPayload } from "@/components/community/community-workspace";
 
 type FileViewerState = {
   submissionId: string;
@@ -126,12 +127,14 @@ function getExternalUrl(value?: string | null): string | null {
 export function SubmissionOverviewV2({
   pageTitle = "Tugas Masuk",
   pageDescription = "Pantau status pengumpulan tugas anggota dan hasil verifikasi Kepala Sekolah.",
+  initialData,
 }: {
   pageTitle?: string;
   pageDescription?: string;
+  initialData?: InitialSubmissionsPayload;
 }) {
-  const [rows, setRows] = useState<SubmissionOverviewRow[]>([]);
-  const [requirements, setRequirements] = useState<Requirement[]>([]);
+  const [rows, setRows] = useState<SubmissionOverviewRow[]>(() => initialData?.submissions ?? []);
+  const [requirements, setRequirements] = useState<Requirement[]>(() => initialData?.requirements ?? []);
   const [selected, setSelected] = useState<SubmissionOverviewRow | null>(null);
 
   // Filters (TASK 6)
@@ -142,10 +145,12 @@ export function SubmissionOverviewV2({
   const [filterYear, setFilterYear] = useState("all");
   const [filterStatusPengumpulan, setFilterStatusPengumpulan] = useState("all");
   const [filterStatusVerifikasi, setFilterStatusVerifikasi] = useState("all");
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
 
   const [viewer, setViewer] = useState<FileViewerState | null>(null);
   const [opening, setOpening] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => initialData?.error ?? "");
 
   const load = useCallback(async () => {
     try {
@@ -164,18 +169,25 @@ export function SubmissionOverviewV2({
   }, []);
 
   useEffect(() => {
+    if (initialData) return;
     void load();
-  }, [load]);
+  }, [initialData, load]);
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
+    let debounceTimer: number | undefined;
+    const scheduleLoad = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => void load(), 500);
+    };
     const supabase = createClient();
     const channel = supabase
       .channel("kb-submission-overview-live-v3")
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, () => void load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, scheduleLoad)
       .subscribe();
     return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       void supabase.removeChannel(channel);
     };
   }, [load]);
@@ -291,6 +303,13 @@ export function SubmissionOverviewV2({
     });
   }, [rows, getRequirement, searchGuru, filterPertemuan, filterMateri, filterMonth, filterYear, filterStatusPengumpulan, filterStatusVerifikasi]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filteredRows, currentPage]
+  );
+
   const resetFilters = () => {
     setSearchGuru("");
     setFilterPertemuan("all");
@@ -299,6 +318,7 @@ export function SubmissionOverviewV2({
     setFilterYear("all");
     setFilterStatusPengumpulan("all");
     setFilterStatusVerifikasi("all");
+    setPage(1);
   };
 
   const meetingsList = useMemo(() => {
@@ -364,7 +384,7 @@ export function SubmissionOverviewV2({
                 <input
                   type="text"
                   value={searchGuru}
-                  onChange={(e) => setSearchGuru(e.target.value)}
+                  onChange={(e) => { setSearchGuru(e.target.value); setPage(1); }}
                   placeholder="Cari guru..."
                   className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white pl-8 pr-3 text-xs outline-none focus:border-[#1970d2]"
                 />
@@ -376,7 +396,7 @@ export function SubmissionOverviewV2({
               <label className="block text-[11px] font-bold text-[#34577f] mb-1">Pertemuan</label>
               <select
                 value={filterPertemuan}
-                onChange={(e) => setFilterPertemuan(e.target.value)}
+                onChange={(e) => { setFilterPertemuan(e.target.value); setPage(1); }}
                 className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white px-2 text-xs outline-none focus:border-[#1970d2]"
               >
                 <option value="all">Semua</option>
@@ -393,7 +413,7 @@ export function SubmissionOverviewV2({
               <label className="block text-[11px] font-bold text-[#34577f] mb-1">Materi</label>
               <select
                 value={filterMateri}
-                onChange={(e) => setFilterMateri(e.target.value)}
+                onChange={(e) => { setFilterMateri(e.target.value); setPage(1); }}
                 className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white px-2 text-xs outline-none focus:border-[#1970d2]"
               >
                 <option value="all">Semua</option>
@@ -410,7 +430,7 @@ export function SubmissionOverviewV2({
               <label className="block text-[11px] font-bold text-[#34577f] mb-1">Bulan</label>
               <select
                 value={filterMonth}
-                onChange={(e) => setFilterMonth(e.target.value)}
+                onChange={(e) => { setFilterMonth(e.target.value); setPage(1); }}
                 className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white px-2 text-xs outline-none focus:border-[#1970d2]"
               >
                 <option value="all">Semua</option>
@@ -440,7 +460,7 @@ export function SubmissionOverviewV2({
               <label className="block text-[11px] font-bold text-[#34577f] mb-1">Tahun</label>
               <select
                 value={filterYear}
-                onChange={(e) => setFilterYear(e.target.value)}
+                onChange={(e) => { setFilterYear(e.target.value); setPage(1); }}
                 className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white px-2 text-xs outline-none focus:border-[#1970d2]"
               >
                 <option value="all">Semua</option>
@@ -457,7 +477,7 @@ export function SubmissionOverviewV2({
               <label className="block text-[11px] font-bold text-[#34577f] mb-1">Verifikasi KS</label>
               <select
                 value={filterStatusVerifikasi}
-                onChange={(e) => setFilterStatusVerifikasi(e.target.value)}
+                onChange={(e) => { setFilterStatusVerifikasi(e.target.value); setPage(1); }}
                 className="h-9 w-full rounded-xl border border-[#bfd2e8] bg-white px-2 text-xs outline-none focus:border-[#1970d2]"
               >
                 <option value="all">Semua</option>
@@ -494,7 +514,7 @@ export function SubmissionOverviewV2({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#edf2f8]">
-                {filteredRows.map((row, idx) => {
+                {paginatedRows.map((row, idx) => {
                   const req = getRequirement(row);
                   const ksReview = row.latest_review ?? row.reviews?.find((r) => r.reviewer_role === "kepala_sekolah");
                   const externalUrl = getExternalUrl(row.latest_version?.external_url);
@@ -502,7 +522,7 @@ export function SubmissionOverviewV2({
                   return (
                     <tr key={row.id} className="hover:bg-[#f8fbff] transition-colors">
                       <td className="px-4 py-3.5 text-center font-bold text-[#1264c5] text-xs">
-                        {idx + 1}
+                        {(currentPage - 1) * pageSize + idx + 1}
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="font-bold text-[#102d62] text-sm">
@@ -570,6 +590,31 @@ export function SubmissionOverviewV2({
                 })}
               </tbody>
             </table>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-[#e1eaf4] bg-[#f8fbff] px-4 py-3 text-xs text-[#536f92]">
+                <span>
+                  Halaman <strong className="text-[#102d62]">{currentPage}</strong> dari {totalPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="min-h-8 rounded-lg border border-[#bfd2e8] bg-white px-3 font-bold text-[#1264c5] hover:bg-[#edf4ff] disabled:opacity-40"
+                  >
+                    Sebelumnya
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="min-h-8 rounded-lg border border-[#bfd2e8] bg-white px-3 font-bold text-[#1264c5] hover:bg-[#edf4ff] disabled:opacity-40"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-[#bfd2e8] p-10 text-center text-sm text-[#6683a6]">

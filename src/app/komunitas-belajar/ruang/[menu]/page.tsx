@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { CommunityWorkspaceLoader } from "@/components/community/role-dashboard";
-import { getCurrentKbProfile, getKbDashboardPath } from "@/lib/kb/auth";
+import { createKbAdminClient, getCurrentKbProfile, getKbDashboardPath } from "@/lib/kb/auth";
 import { getPublicCommunityDocuments } from "@/lib/community-data";
 import { getRoleDashboardData, getRoleWorkspaceData, type DashboardView } from "@/lib/kb/dashboard-data";
+import {
+  getAttendanceWorkspaceData,
+  getContentWorkspaceData,
+  getSubmissionsWorkspaceData,
+  type ContentMenuKey,
+} from "@/lib/kb/workspace-data";
 
 const menuDefinitions: Record<string, { title: string; permissionKey: string }> = {
   upload_sk: { title: "Upload SK Kombel", permissionKey: "upload_sk" },
@@ -25,7 +31,13 @@ const menuDefinitions: Record<string, { title: string; permissionKey: string }> 
   profil: { title: "Profil Saya", permissionKey: "profil" },
 };
 
-type PageProps = { params: Promise<{ menu: string }> };
+const contentMenus = new Set<string>(["materi", "dokumentasi", "praktik_baik", "forum"]);
+const requirementMenus = new Set<string>(["memberikan_tugas", "tugas_kombel", "tugas"]);
+
+type PageProps = {
+  params: Promise<{ menu: string }>;
+  searchParams: Promise<{ session_id?: string }>;
+};
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { menu } = await params;
@@ -34,8 +46,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export const dynamic = "force-dynamic";
 
-export default async function CommunityWorkspacePage({ params }: PageProps) {
-  const { menu } = await params;
+export default async function CommunityWorkspacePage({ params, searchParams }: PageProps) {
+  const [{ menu }, query] = await Promise.all([params, searchParams]);
   const definition = menuDefinitions[menu];
   if (!definition) notFound();
 
@@ -44,23 +56,63 @@ export default async function CommunityWorkspacePage({ params }: PageProps) {
   if (profile.must_change_password) redirect("/komunitas-belajar/ganti-password");
   if (profile.role === "super_admin") redirect("/admin/dashboard");
 
-  const view = profile.role === "guru" ? (profile.community_position === "ketua" ? "ketua" : profile.community_position === "sekretaris" ? "sekretaris" : "anggota") : profile.role === "kepala_sekolah" ? "ks" : "pengawas";
+  const view: DashboardView =
+    profile.role === "guru"
+      ? profile.community_position === "ketua"
+        ? "ketua"
+        : profile.community_position === "sekretaris"
+        ? "sekretaris"
+        : "anggota"
+      : profile.role === "kepala_sekolah"
+      ? "ks"
+      : "pengawas";
+
   const needsFullDashboardData = menu === "grafik" || menu === "laporan_kegiatan";
-  const data = needsFullDashboardData ? await getRoleDashboardData(profile, view as DashboardView) : await getRoleWorkspaceData(profile, view as DashboardView);
+  const skipRequirements = !needsFullDashboardData && !requirementMenus.has(menu);
+  const admin = createKbAdminClient();
+
+  const isPersonalTaskView =
+    (menu === "upload_tugas" || menu === "verifikasi") &&
+    (view === "anggota" || view === "ketua" || view === "sekretaris");
+
+  const needsSubmissionsData =
+    menu === "upload_tugas" ||
+    menu === "verifikasi" ||
+    menu === "pengumpulan_anggota" ||
+    menu === "monitoring";
+
+  const [data, documents, initialContent, initialAttendance, initialSubmissions] = await Promise.all([
+    needsFullDashboardData
+      ? getRoleDashboardData(profile, view)
+      : getRoleWorkspaceData(profile, view, skipRequirements, menu === "memberikan_tugas"),
+    definition.permissionKey === "upload_sk" ? getPublicCommunityDocuments() : Promise.resolve([]),
+    contentMenus.has(menu)
+      ? getContentWorkspaceData(admin, profile, menu as ContentMenuKey, query.session_id ?? null)
+      : Promise.resolve(null),
+    menu === "daftar_hadir" || menu === "jadwal_kegiatan"
+      ? getAttendanceWorkspaceData(admin, profile.id)
+      : Promise.resolve(null),
+    needsSubmissionsData
+      ? getSubmissionsWorkspaceData(admin, profile, isPersonalTaskView ? "mine" : null)
+      : Promise.resolve(null),
+  ]);
+
   const permission = data.permissions.find((item) => item.menu_key === definition.permissionKey);
   if (!permission) redirect(getKbDashboardPath(profile));
 
-  const documents = definition.permissionKey === "upload_sk" ? await getPublicCommunityDocuments() : [];
-  const pageTitle = menu === "verifikasi" && profile.role === "pengawas_dabin" ? "Monitoring Tugas" : definition.title;
   const accessLevel = profile.role === "pengawas_dabin" && menu === "verifikasi" ? "lihat" : permission.access_level;
+
   return (
     <CommunityWorkspaceLoader
       profile={profile}
-      view={view as DashboardView}
+      view={view}
       menu={menu}
       accessLevel={accessLevel}
       data={data}
       documents={documents}
+      initialContent={initialContent}
+      initialAttendance={initialAttendance}
+      initialSubmissions={initialSubmissions}
     />
   );
 }

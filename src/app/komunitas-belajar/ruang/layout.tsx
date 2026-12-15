@@ -21,7 +21,7 @@ export default async function RuangLayout({ children }: { children: ReactNode })
       ? "ks"
       : "pengawas";
 
-  const data = await getRoleWorkspaceData(profile, view as DashboardView);
+  const data = await getRoleWorkspaceData(profile, view as DashboardView, true);
 
   return (
     <RoleDashboardShell profile={profile} view={view as DashboardView} data={data}>

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { createClient, supabaseConfigured } from "@/lib/supabase/client";
 import { StatusBadge } from "@/components/community/review-manager";
+import type { InitialSubmissionsPayload } from "@/components/community/community-workspace";
 
 type Requirement = {
   id: string;
@@ -80,16 +81,24 @@ function formatJakartaDateTime(isoDate?: string | null): string {
   }
 }
 
-export function SubmissionManager() {
-  const [requirements, setRequirements] = useState<Requirement[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [selected, setSelected] = useState("");
+export function SubmissionManager({ initialData }: { initialData?: InitialSubmissionsPayload }) {
+  const [requirements, setRequirements] = useState<Requirement[]>(() => initialData?.requirements ?? []);
+  const [submissions, setSubmissions] = useState<Submission[]>(() => initialData?.submissions ?? []);
+  const [selected, setSelected] = useState(() => {
+    const initialReqs: Requirement[] = initialData?.requirements ?? [];
+    if (!initialReqs.length) return "";
+    if (typeof window !== "undefined") {
+      const requested = new URLSearchParams(window.location.search).get("requirement_id");
+      if (requested && initialReqs.some((r) => r.id === requested)) return requested;
+    }
+    return initialReqs[0].id;
+  });
   const [method, setMethod] = useState<"file" | "link">("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => initialData?.error ?? "");
 
   const [viewer, setViewer] = useState<{ src: string; title: string } | null>(null);
   const [opening, setOpening] = useState("");
@@ -124,18 +133,25 @@ export function SubmissionManager() {
   }, [selected]);
 
   useEffect(() => {
+    if (initialData) return;
     void load();
-  }, [load]);
+  }, [initialData, load]);
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
+    let debounceTimer: number | undefined;
+    const scheduleLoad = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => void load(), 500);
+    };
     const supabase = createClient();
     const channel = supabase
       .channel("kb-submission-status-live-v3")
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, () => void load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_submissions" }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_reviews" }, scheduleLoad)
       .subscribe();
     return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       void supabase.removeChannel(channel);
     };
   }, [load]);

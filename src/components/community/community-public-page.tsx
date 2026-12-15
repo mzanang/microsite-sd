@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { ArrowUpRight, CalendarDays, ChevronRight, FileQuestion, FileText, Home, MessageCircle, UserRound } from "lucide-react";
-import { getPublicCommunityContent, getPublicCommunityData, type PublicCommunityAttendance, type PublicCommunityContent, type PublicCommunityDocument, type PublicCommunityEntry, type PublicCommunityTask } from "@/lib/community-data";
+import { getPublicCommunityContent, getPublicSchoolInfo, type PublicCommunityAttendance, type PublicCommunityContent, type PublicCommunityDocument, type PublicCommunityEntry, type PublicCommunityTask } from "@/lib/community-data";
 import { CommunitySectionShell } from "@/components/community/community-section-shell";
 
 type CommunityPublicPageProps = { slug?: string; title: string; description: string; month?: string; year?: string };
 const resourceLinks = [{ slug: "materi-kegiatan", label: "Materi Kegiatan" }, { slug: "daftar-hadir", label: "Daftar Hadir" }, { slug: "upload-tugas-kombel", label: "Tugas Kombel" }, { slug: "dokumentasi-kegiatan", label: "Dokumentasi" }, { slug: "praktik-baik-guru", label: "Praktik Baik" }, { slug: "forum-diskusi-guru", label: "Forum Diskusi" }] as const;
 
 export async function CommunityPublicPage({ slug, title, description, month, year }: CommunityPublicPageProps) {
-  const [data, content] = await Promise.all([getPublicCommunityData(), getPublicCommunityContent()]);
+  const [school, content] = await Promise.all([getPublicSchoolInfo(), getPublicCommunityContent(slug)]);
   const isSk = slug === "sk-komunitas-belajar";
   const isTasks = slug === "upload-tugas-kombel";
   const isAttendance = slug === "daftar-hadir";
@@ -20,7 +20,7 @@ export async function CommunityPublicPage({ slug, title, description, month, yea
   const filteredTasks = filterRows(content.tasks, selectedMonth, selectedYear, (task) => task.due_at ?? task.created_at);
   const filteredAttendance = filterRows(content.attendance, selectedMonth, selectedYear, (session) => session.event_date);
   const showFilter = Boolean(menu || isTasks || isAttendance);
-  return <CommunitySectionShell schoolName={data.school.name} logoUrl={data.school.logo_url}>
+  return <CommunitySectionShell schoolName={school.name} logoUrl={school.logo_url}>
     <nav aria-label="Jejak halaman" className="flex flex-wrap items-center gap-2 text-sm text-[#64748b]"><Link href="/komunitas-belajar" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 font-semibold hover:bg-white hover:text-[#005bbf] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#005bbf]"><Home size={16} aria-hidden="true" />Komunitas Belajar</Link><ChevronRight size={16} aria-hidden="true" /><span aria-current="page" className="font-semibold text-[#173f70]">{title}</span></nav>
     <header className="mt-5 w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-[#dbe7f5] bg-white p-4 shadow-[0_8px_24px_rgba(23,83,158,.06)] sm:p-6 lg:p-8"><p className="text-xs font-bold uppercase tracking-[.18em] text-[#1970d2]">Ruang Komunitas Belajar</p><h1 className="mt-3 text-2xl font-extrabold tracking-[-.03em] text-[#173f70] sm:text-4xl">{title}</h1><p className="mt-3 max-w-3xl text-sm leading-7 text-[#5d718a] sm:text-base">{description}</p></header>
     <nav aria-label="Ruang terkait" className="mt-5 max-w-full overflow-x-auto rounded-xl border border-[#dbe7f5] bg-white px-2 shadow-[0_4px_14px_rgba(23,83,158,.04)]"><div className="flex min-w-max gap-1">{resourceLinks.map((item) => <Link key={item.slug} href={`/komunitas-belajar/${item.slug}`} aria-current={slug === item.slug ? "page" : undefined} className={`inline-flex min-h-11 items-center border-b-2 px-4 text-sm font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1264c5] ${slug === item.slug ? "border-[#1264c5] text-[#1264c5]" : "border-transparent text-[#5d718a] hover:border-[#9ec7ff] hover:text-[#1264c5]"}`}>{item.label}</Link>)}</div></nav>

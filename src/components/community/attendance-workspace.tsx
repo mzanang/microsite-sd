@@ -5,7 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, CalendarCheck2, Download, FileText, Plus, UploadCloud, X } from "lucide-react";
 import { createClient, supabaseConfigured } from "@/lib/supabase/client";
 
-type AttendanceWorkspaceProps = { canCreate: boolean; canMark: boolean; canExport: boolean; canSeeDetails: boolean; canManage: boolean };
+import type { InitialAttendancePayload } from "@/components/community/community-workspace";
+
+type AttendanceWorkspaceProps = { canCreate: boolean; canMark: boolean; canExport: boolean; canSeeDetails: boolean; canManage: boolean; initialData?: InitialAttendancePayload };
 type AttendanceProfile = { id: string; full_name: string; login_identifier: string | null; teacher_type: string | null; teaching_grade: number | null; role: string; community_position: string | null };
 type AttendanceRecord = { id: string; profile_id: string; profile_name: string; status: string; note: string; marked_at: string; profile: AttendanceProfile | null };
 type Session = { id: string; title: string; meeting_number: number; event_date: string; location: string; notes: string; material_entry_id: string | null; material_title: string; active_from: string | null; active_until: string | null; attendance_file_name: string | null; attendance_file_mime_type: string | null; attendance_file_url: string | null; records: AttendanceRecord[] };
@@ -13,15 +15,15 @@ type Material = { id: string; title: string; body: string; created_at: string };
 type Participant = AttendanceProfile;
 type Draft = { status: string; note: string };
 
-export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetails, canManage }: AttendanceWorkspaceProps) {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [materials, setMaterials] = useState<Material[]>([]);
-  const [participants, setParticipants] = useState<Participant[]>([]);
-  const [currentProfileId, setCurrentProfileId] = useState("");
-  const [loading, setLoading] = useState(true);
+export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetails, canManage, initialData }: AttendanceWorkspaceProps) {
+  const [sessions, setSessions] = useState<Session[]>(() => initialData?.sessions ?? []);
+  const [materials, setMaterials] = useState<Material[]>(() => initialData?.materials ?? []);
+  const [participants, setParticipants] = useState<Participant[]>(() => initialData?.participants ?? []);
+  const [currentProfileId, setCurrentProfileId] = useState(() => initialData?.current_profile_id ?? "");
+  const [loading, setLoading] = useState(!initialData);
   const [busy, setBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => initialData?.error ?? "");
   const [message, setMessage] = useState("");
   const [materialId, setMaterialId] = useState("");
   const [eventDate, setEventDate] = useState("");
@@ -47,16 +49,28 @@ export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetai
 
   const load = useCallback(async () => {
     setLoading(true);
-    const response = await fetch("/api/komunitas-belajar/attendance", { cache: "no-store" });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) setError(result.error ?? "Data kehadiran gagal dimuat.");
-    else { setSessions(result.sessions ?? []); setMaterials(result.materials ?? []); setParticipants(result.participants ?? []); setCurrentProfileId(result.current_profile_id ?? ""); }
-    setLoading(false);
+    try {
+      const response = await fetch("/api/komunitas-belajar/attendance", { cache: "no-store" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) setError(result.error ?? "Data kehadiran gagal dimuat.");
+      else {
+        setSessions(result.sessions ?? []);
+        setMaterials(result.materials ?? []);
+        setParticipants(result.participants ?? []);
+        setCurrentProfileId(result.current_profile_id ?? "");
+        setError("");
+      }
+    } catch {
+      setError("Gagal terhubung ke server.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
+    if (initialData) return;
     void load();
-  }, [load]);
+  }, [initialData, load]);
 
   useEffect(() => {
     const requestedSession = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session_id") : null;
@@ -71,12 +85,20 @@ export function AttendanceWorkspace({ canCreate, canMark, canExport, canSeeDetai
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
+    let debounceTimer: number | undefined;
+    const scheduleLoad = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => void load(), 500);
+    };
     const supabase = createClient();
     const channel = supabase.channel("kb-attendance-workspace-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_sessions" }, () => void load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_records" }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_sessions" }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kb_attendance_records" }, scheduleLoad)
       .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      void supabase.removeChannel(channel);
+    };
   }, [load]);
 
   function toIso(value: string) { return value ? new Date(value).toISOString() : ""; }

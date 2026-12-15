@@ -107,11 +107,19 @@ export const getRoleDashboardData = cache(async (profile: KbProfile, view: Dashb
     { name: "Perlu perbaikan", value: revisionCount, color: statusColors.revision },
     { name: "Belum dikumpulkan", value: missingCount, color: statusColors.missing },
   ];
-  const teacherNames = await getTeacherNames(admin, effectiveSubmissionRows.slice(0, 5));
-  const menuBadges = await getRoleMenuBadges(profile, view, admin, (requirements ?? []) as DashboardRequirement[], effectiveSubmissionRows);
-
   const sessionIds = [...new Set((requirements ?? []).map((r) => r.attendance_session_id).filter(Boolean))] as string[];
-  const sessionMap = await getLinkedSessionMap(admin, sessionIds);
+  const [teacherNames, menuBadges, sessionMap] = await Promise.all([
+    getTeacherNames(admin, effectiveSubmissionRows.slice(0, 5)),
+    getRoleMenuBadges(profile, view, admin, (requirements ?? []) as DashboardRequirement[], effectiveSubmissionRows, reviewRows),
+    getLinkedSessionMap(admin, sessionIds),
+  ]);
+
+  const submissionByRequirement = new Map<string, SubmissionRow>();
+  for (const item of effectiveSubmissionRows) {
+    if (!submissionByRequirement.has(item.requirement_id)) {
+      submissionByRequirement.set(item.requirement_id, item);
+    }
+  }
 
   const lockedReqIds = new Set(
     effectiveSubmissionRows
@@ -140,7 +148,7 @@ export const getRoleDashboardData = cache(async (profile: KbProfile, view: Dashb
       return list;
     })(),
     requirements: (requirements ?? []).map((requirement) => {
-      const submission = effectiveSubmissionRows.find((item) => item.requirement_id === requirement.id);
+      const submission = submissionByRequirement.get(requirement.id);
       const session = requirement.attendance_session_id ? sessionMap.get(requirement.attendance_session_id) : null;
       return {
         ...requirement,
@@ -155,10 +163,44 @@ export const getRoleDashboardData = cache(async (profile: KbProfile, view: Dashb
   };
 });
 
-export const getRoleWorkspaceData = cache(async (profile: KbProfile, view: DashboardView): Promise<RoleDashboardData> => {
+export const getRoleWorkspaceData = cache(async (
+  profile: KbProfile,
+  view: DashboardView,
+  skipRequirements = false,
+  includeInactiveRequirements = false
+): Promise<RoleDashboardData> => {
   const admin = createKbAdminClient();
+
+  if (skipRequirements) {
+    const [{ count: notificationCount }, { data: permissionRows }, menuBadges] = await Promise.all([
+      admin.from("kb_notifications").select("id", { count: "exact", head: true }).eq("recipient_profile_id", profile.id).is("read_at", null).lte("available_at", new Date().toISOString()),
+      admin.from("kb_menu_permissions").select("menu_key, access_level").eq("role_key", view).eq("is_active", true),
+      getRoleMenuBadges(profile, view, admin),
+    ]);
+
+    return {
+      stats: [],
+      chart: [],
+      status: [],
+      activities: [],
+      notificationCount: notificationCount ?? 0,
+      scopeNote: `Menampilkan ruang kerja untuk ${profile.full_name}.`,
+      permissions: permissionRows?.length ? (permissionRows as DashboardPermission[]) : fallbackPermissions[view],
+      requirements: [],
+      menuBadges,
+    };
+  }
+
+  let requirementsQuery = admin
+    .from("kb_document_requirements")
+    .select("id, name, description, collection_method, is_required, due_at, is_active, attendance_session_id")
+    .order("sort_order", { ascending: true });
+  if (!includeInactiveRequirements) {
+    requirementsQuery = requirementsQuery.eq("is_active", true);
+  }
+
   const [{ data: requirements }, { data: ownSubmissions }, { count: notificationCount }, { data: permissionRows }, { data: verifiedSubmissions }] = await Promise.all([
-    admin.from("kb_document_requirements").select("id, name, description, collection_method, is_required, due_at, is_active, attendance_session_id").eq("is_active", true).order("sort_order", { ascending: true }),
+    requirementsQuery,
     profile.role === "guru" ? admin.from("kb_submissions").select("id, requirement_id, status").eq("teacher_profile_id", profile.id) : Promise.resolve({ data: [] as Array<{ id: string; requirement_id: string; status: string }> }),
     admin.from("kb_notifications").select("id", { count: "exact", head: true }).eq("recipient_profile_id", profile.id).is("read_at", null).lte("available_at", new Date().toISOString()),
     admin.from("kb_menu_permissions").select("menu_key, access_level").eq("role_key", view).eq("is_active", true),
@@ -166,11 +208,14 @@ export const getRoleWorkspaceData = cache(async (profile: KbProfile, view: Dashb
   ]);
 
   const rawRequirements = requirements ?? [];
+  const activeRequirements = rawRequirements.filter((r) => r.is_active) as DashboardRequirement[];
   const sessionIds = [...new Set(rawRequirements.map((r) => r.attendance_session_id).filter(Boolean))] as string[];
-  const sessionMap = await getLinkedSessionMap(admin, sessionIds);
+  const [sessionMap, menuBadges] = await Promise.all([
+    getLinkedSessionMap(admin, sessionIds),
+    getRoleMenuBadges(profile, view, admin, activeRequirements),
+  ]);
   const lockedReqIds = new Set((verifiedSubmissions ?? []).map((s) => s.requirement_id));
-
-  const menuBadges = await getRoleMenuBadges(profile, view, admin, rawRequirements as DashboardRequirement[]);
+  const ownByRequirement = new Map((ownSubmissions ?? []).map((item) => [item.requirement_id, item]));
 
   return {
     stats: [],
@@ -181,7 +226,7 @@ export const getRoleWorkspaceData = cache(async (profile: KbProfile, view: Dashb
     scopeNote: `Menampilkan ruang kerja untuk ${profile.full_name}.`,
     permissions: permissionRows?.length ? permissionRows as DashboardPermission[] : fallbackPermissions[view],
     requirements: rawRequirements.map((requirement) => {
-      const submission = (ownSubmissions ?? []).find((item) => item.requirement_id === requirement.id);
+      const submission = ownByRequirement.get(requirement.id);
       const session = requirement.attendance_session_id ? sessionMap.get(requirement.attendance_session_id) : null;
       return {
         ...requirement,
@@ -196,50 +241,78 @@ export const getRoleWorkspaceData = cache(async (profile: KbProfile, view: Dashb
   };
 });
 
-export async function getRoleMenuBadges(profile: KbProfile, view: DashboardView, admin = createKbAdminClient(), providedRequirements?: DashboardRequirement[], providedSubmissions?: SubmissionRow[]) {
-  const requirements = providedRequirements ?? ((await admin.from("kb_document_requirements").select("id, name, description, collection_method, is_required, due_at, is_active, attendance_session_id").eq("is_active", true)).data ?? []) as DashboardRequirement[];
+export async function getRoleMenuBadges(
+  profile: KbProfile,
+  view: DashboardView,
+  admin = createKbAdminClient(),
+  providedRequirements?: DashboardRequirement[],
+  providedSubmissions?: SubmissionRow[],
+  providedReviews?: ReviewRow[]
+) {
   const badges: Record<string, number> = {};
 
-  if (view === "anggota") {
-    // Only fetch submissions belonging to this member to avoid downloading entire school's data
-    const submissions = providedSubmissions ?? ((await admin.from("kb_submissions").select("id, requirement_id, status, created_at, updated_at, submitted_at, teacher_profile_id").eq("teacher_profile_id", profile.id).order("updated_at", { ascending: false })).data ?? []) as SubmissionRow[];
-    const submissionIds = submissions.map((submission) => submission.id);
-    const { data: reviewRows } = submissionIds.length
-      ? await admin.from("kb_reviews").select("submission_id, status, reviewed_at").eq("reviewer_role", "kepala_sekolah").in("submission_id", submissionIds)
-      : { data: [] as Array<{ submission_id: string; status: string; reviewed_at: string | null }> };
-    const reviewStatusBySubmission = new Map((reviewRows ?? []).filter((review) => {
-      const submission = submissions.find((item) => item.id === review.submission_id);
-      return Boolean(submission && (!submission.submitted_at || !review.reviewed_at || new Date(review.reviewed_at).getTime() >= new Date(submission.submitted_at).getTime()));
-    }).map((review) => [review.submission_id, review.status]));
-    const effectiveStatus = (submission: SubmissionRow) => reviewStatusBySubmission.get(submission.id) ?? submission.status;
+  const taskBadgePromise = (async () => {
+    if (view === "anggota") {
+      const [requirements, submissions] = await Promise.all([
+        providedRequirements
+          ? Promise.resolve(providedRequirements)
+          : admin.from("kb_document_requirements").select("id, is_active").eq("is_active", true).then((r) => (r.data ?? []) as DashboardRequirement[]),
+        providedSubmissions
+          ? Promise.resolve(providedSubmissions)
+          : admin.from("kb_submissions").select("id, requirement_id, status, created_at, updated_at, submitted_at, teacher_profile_id").eq("teacher_profile_id", profile.id).order("updated_at", { ascending: false }).then((r) => (r.data ?? []) as SubmissionRow[]),
+      ]);
 
-    const submittedByRequirement = new Map(submissions.map((submission) => [submission.requirement_id, submission]));
-    badges.tugas_kombel = requirements.filter((requirement) => {
-      const submission = submittedByRequirement.get(requirement.id);
-      return !submission || effectiveStatus(submission) === "perlu_perbaikan";
-    }).length;
-  } else if (view === "ks" || view === "ketua" || view === "sekretaris") {
-    const submissions = providedSubmissions ?? ((await admin.from("kb_submissions").select("id, requirement_id, status, created_at, updated_at, submitted_at, teacher_profile_id").order("updated_at", { ascending: false })).data ?? []) as SubmissionRow[];
-    const submissionIds = submissions.map((submission) => submission.id);
-    const { data: reviews } = submissionIds.length
-      ? await admin.from("kb_reviews").select("submission_id, reviewer_role, status, reviewed_at").eq("reviewer_role", "kepala_sekolah").in("submission_id", submissionIds).order("reviewed_at", { ascending: false })
-      : { data: [] as ReviewRow[] };
-    const latestReviews = latestKsReviews((reviews ?? []) as ReviewRow[]);
-    const count = submissions.filter((submission) => ["menunggu_pemeriksaan", "menunggu_verifikasi_ulang"].includes(effectiveSubmissionStatus(submission, latestReviews.get(submission.id)))).length;
-    if (view === "ks") badges.verifikasi = count;
-    if (view === "ketua" || view === "sekretaris") badges.pengumpulan_anggota = count;
-  }
+      const submissionIds = submissions.map((submission) => submission.id);
+      const reviewRows = providedReviews
+        ? providedReviews
+        : submissionIds.length
+          ? (await admin.from("kb_reviews").select("submission_id, status, reviewed_at").eq("reviewer_role", "kepala_sekolah").in("submission_id", submissionIds)).data ?? []
+          : [];
 
-  // Attendance badge: only query sessions currently active right now
-  if (view === "ketua" || view === "sekretaris" || view === "anggota" || view === "ks" || view === "pengawas") {
-    const now = new Date().toISOString();
-    const [{ data: activeSessions }, { data: records }] = await Promise.all([
-      admin.from("kb_attendance_sessions").select("id").lte("active_from", now).gte("active_until", now),
-      admin.from("kb_attendance_records").select("session_id").eq("profile_id", profile.id),
-    ]);
-    const recordedSessions = new Set((records ?? []).map((record) => record.session_id));
-    badges.daftar_hadir = (activeSessions ?? []).filter((session) => !recordedSessions.has(session.id)).length;
-  }
+      const submissionById = new Map(submissions.map((item) => [item.id, item]));
+      const reviewStatusBySubmission = new Map(
+        reviewRows
+          .filter((review) => {
+            const submission = submissionById.get(review.submission_id);
+            return Boolean(submission && (!submission.submitted_at || !review.reviewed_at || new Date(review.reviewed_at).getTime() >= new Date(submission.submitted_at).getTime()));
+          })
+          .map((review) => [review.submission_id, review.status])
+      );
+      const effectiveStatus = (submission: SubmissionRow) => reviewStatusBySubmission.get(submission.id) ?? submission.status;
+
+      const submittedByRequirement = new Map(submissions.map((submission) => [submission.requirement_id, submission]));
+      badges.tugas_kombel = requirements.filter((requirement) => {
+        const submission = submittedByRequirement.get(requirement.id);
+        return !submission || effectiveStatus(submission) === "perlu_perbaikan";
+      }).length;
+    } else if (view === "ks" || view === "ketua" || view === "sekretaris") {
+      const submissions = providedSubmissions ?? ((await admin.from("kb_submissions").select("id, requirement_id, status, created_at, updated_at, submitted_at, teacher_profile_id").order("updated_at", { ascending: false })).data ?? []) as SubmissionRow[];
+      const submissionIds = submissions.map((submission) => submission.id);
+      const reviews = providedReviews
+        ? providedReviews
+        : submissionIds.length
+          ? ((await admin.from("kb_reviews").select("submission_id, reviewer_role, status, reviewed_at").eq("reviewer_role", "kepala_sekolah").in("submission_id", submissionIds).order("reviewed_at", { ascending: false })).data ?? []) as ReviewRow[]
+          : [];
+      const latestReviews = latestKsReviews(reviews);
+      const count = submissions.filter((submission) => ["menunggu_pemeriksaan", "menunggu_verifikasi_ulang"].includes(effectiveSubmissionStatus(submission, latestReviews.get(submission.id)))).length;
+      if (view === "ks") badges.verifikasi = count;
+      if (view === "ketua" || view === "sekretaris") badges.pengumpulan_anggota = count;
+    }
+  })();
+
+  const attendanceBadgePromise = (async () => {
+    if (view === "ketua" || view === "sekretaris" || view === "anggota" || view === "ks" || view === "pengawas") {
+      const now = new Date().toISOString();
+      const [{ data: activeSessions }, { data: records }] = await Promise.all([
+        admin.from("kb_attendance_sessions").select("id").lte("active_from", now).gte("active_until", now),
+        admin.from("kb_attendance_records").select("session_id").eq("profile_id", profile.id),
+      ]);
+      const recordedSessions = new Set((records ?? []).map((record) => record.session_id));
+      badges.daftar_hadir = (activeSessions ?? []).filter((session) => !recordedSessions.has(session.id)).length;
+    }
+  })();
+
+  await Promise.all([taskBadgePromise, attendanceBadgePromise]);
 
   return badges;
 }

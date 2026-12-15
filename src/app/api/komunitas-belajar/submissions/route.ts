@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentKbProfile, createKbAdminClient } from "@/lib/kb/auth";
 import { notifyReviewersAboutSubmission } from "@/lib/kb/notifications";
-import { getLinkedSessionMap } from "@/lib/kb/linked-session-data";
+import { getSubmissionsWorkspaceData } from "@/lib/kb/workspace-data";
 
 const maxFileSize = 100 * 1024 * 1024;
 const mimeExtensions: Record<string, string> = {
@@ -19,172 +19,14 @@ export async function GET(request: Request) {
   if (!profile) return NextResponse.json({ error: "Sesi tidak ditemukan." }, { status: 401 });
   const admin = createKbAdminClient();
   const scope = new URL(request.url).searchParams.get("scope");
-  const canSeeAllSubmissions = scope !== "mine" && (profile.role !== "guru" || ["ketua", "sekretaris"].includes(profile.community_position ?? ""));
-
-  const [
-    { data: requirements, error: requirementError },
-    { data: submissions, error: submissionError },
-    { data: participants },
-  ] = await Promise.all([
-    admin
-      .from("kb_document_requirements")
-      .select("id, name, description, collection_method, is_required, due_at, category_id, period_id, attendance_session_id, created_at")
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true }),
-    canSeeAllSubmissions
-      ? admin
-          .from("kb_submissions")
-          .select("id, requirement_id, teacher_profile_id, status, current_version_no, submitted_at, updated_at, created_at")
-          .order("updated_at", { ascending: false })
-      : admin
-          .from("kb_submissions")
-          .select("id, requirement_id, teacher_profile_id, status, current_version_no, submitted_at, updated_at, created_at")
-          .eq("teacher_profile_id", profile.id)
-          .order("updated_at", { ascending: false }),
-    canSeeAllSubmissions
-      ? admin
-          .from("kb_profiles")
-          .select("id, full_name, login_identifier, role, teacher_type, teaching_grade, teaching_subject, community_position")
-          .eq("role", "guru")
-          .eq("is_active", true)
-          .order("full_name", { ascending: true })
-      : admin
-          .from("kb_profiles")
-          .select("id, full_name, login_identifier, role, teacher_type, teaching_grade, teaching_subject, community_position")
-          .eq("id", profile.id)
-          .eq("role", "guru")
-          .eq("is_active", true),
-  ]);
-
-  if (requirementError || submissionError) {
-    return NextResponse.json({ error: "Data administrasi belum dapat dimuat." }, { status: 503 });
+  const result = await getSubmissionsWorkspaceData(admin, profile, scope);
+  if (result.error) {
+    return NextResponse.json({ error: result.error }, { status: 503 });
   }
-
-  const submissionRows = submissions ?? [];
-  const ids = submissionRows.map((submission) => submission.id);
-  const teacherIds = [
-    ...new Set(submissionRows.map((submission) => submission.teacher_profile_id).filter(Boolean)),
-  ] as string[];
-  const linkedSessionIds = [
-    ...new Set((requirements ?? []).map((requirement) => requirement.attendance_session_id).filter(Boolean)),
-  ] as string[];
-
-  // Fetch secondary relations concurrently in parallel
-  const [
-    { data: versions },
-    { data: reviews },
-    { data: teachers },
-    linkedSessionMap,
-  ] = await Promise.all([
-    ids.length
-      ? admin
-          .from("kb_submission_versions")
-          .select("id, submission_id, version_no, collection_method, original_name, mime_type, file_size, external_url, created_at")
-          .in("submission_id", ids)
-          .order("version_no", { ascending: false })
-      : Promise.resolve({ data: [] }),
-    ids.length
-      ? admin
-          .from("kb_reviews")
-          .select("id, submission_id, reviewer_profile_id, reviewer_role, status, notes, reviewed_at, updated_at")
-          .in("submission_id", ids)
-          .order("reviewed_at", { ascending: false })
-      : Promise.resolve({ data: [] }),
-    teacherIds.length
-      ? admin
-          .from("kb_profiles")
-          .select("id, full_name, login_identifier, role, teacher_type, teaching_grade, teaching_subject, community_position")
-          .in("id", teacherIds)
-      : Promise.resolve({ data: [] }),
-    getLinkedSessionMap(admin, linkedSessionIds),
-  ]);
-
-  // Fetch reviewer names
-  const reviewerIds = [...new Set((reviews ?? []).map((r) => r.reviewer_profile_id).filter(Boolean))];
-  const { data: reviewerProfiles } = reviewerIds.length
-    ? await admin.from("kb_profiles").select("id, full_name, role").in("id", reviewerIds)
-    : { data: [] };
-  const reviewerMap = new Map((reviewerProfiles ?? []).map((p) => [p.id, p]));
-
-  // Map latest versions (first entry per submission_id since sorted version_no DESC)
-  const latestVersions = new Map<string, any>();
-  for (const version of versions ?? []) {
-    if (!latestVersions.has(version.submission_id)) {
-      latestVersions.set(version.submission_id, version);
-    }
-  }
-
-  const teacherMap = new Map((teachers ?? []).map((t) => [t.id, t]));
-
-  // Map latest KS review (first entry per submission_id since sorted reviewed_at DESC)
-  const reviewBySubmission = new Map<string, any>();
-  for (const review of reviews ?? []) {
-    if (review.reviewer_role === "kepala_sekolah" && !reviewBySubmission.has(review.submission_id)) {
-      reviewBySubmission.set(review.submission_id, {
-        ...review,
-        reviewer_name: reviewerMap.get(review.reviewer_profile_id)?.full_name ?? "Kepala Sekolah",
-      });
-    }
-  }
-
-  const requirementRows = (requirements ?? []).map((requirement) => {
-    const session = requirement.attendance_session_id ? linkedSessionMap.get(requirement.attendance_session_id) : null;
-    return {
-      ...requirement,
-      meeting_number: session?.meeting_number ?? null,
-      material_title: session?.material_title ?? null,
-      event_date: session?.event_date ?? null,
-    };
-  });
-
-  const enrichedSubmissions = submissionRows.map((submission) => {
-    const latestReview = reviewBySubmission.get(submission.id) ?? null;
-    const teacherId = submission.teacher_profile_id ? String(submission.teacher_profile_id) : "";
-
-    // Determine accurate effective status
-    let effectiveStatus = submission.status;
-    if (latestReview) {
-      const isRevisionSubmittedAfterReview = Boolean(
-        submission.submitted_at &&
-          latestReview.reviewed_at &&
-          new Date(submission.submitted_at).getTime() > new Date(latestReview.reviewed_at).getTime()
-      );
-
-      if (isRevisionSubmittedAfterReview) {
-        effectiveStatus = "menunggu_verifikasi_ulang";
-      } else {
-        effectiveStatus = latestReview.status; // 'lengkap' | 'perlu_perbaikan' | 'menunggu_pemeriksaan'
-      }
-    } else {
-      if (submission.current_version_no > 1) {
-        effectiveStatus = "menunggu_verifikasi_ulang";
-      } else if (!effectiveStatus || effectiveStatus === "belum_diunggah") {
-        effectiveStatus = "menunggu_pemeriksaan";
-      }
-    }
-
-    const allSubmissionReviews = (reviews ?? [])
-      .filter((r) => r.submission_id === submission.id)
-      .map((r) => ({
-        ...r,
-        reviewer_name: reviewerMap.get(r.reviewer_profile_id)?.full_name ?? (r.reviewer_role === "kepala_sekolah" ? "Kepala Sekolah" : "Pengawas Dabin"),
-      }));
-
-    return {
-      ...submission,
-      status: effectiveStatus,
-      raw_status: submission.status,
-      latest_version: latestVersions.get(submission.id) ?? null,
-      reviews: allSubmissionReviews,
-      latest_review: latestReview,
-      teacher: teacherMap.get(teacherId) ?? null,
-    };
-  });
-
   return NextResponse.json({
-    requirements: requirementRows,
-    participants: participants ?? [],
-    submissions: enrichedSubmissions,
+    requirements: result.requirements,
+    participants: result.participants,
+    submissions: result.submissions,
   });
 }
 

@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { createKbAdminClient, getCurrentKbProfile } from "@/lib/kb/auth";
-import { ensureAttendanceReminders } from "@/lib/kb/notifications";
 
 export async function GET() {
   const profile = await getCurrentKbProfile();
   if (!profile) return NextResponse.json({ error: "Sesi tidak ditemukan." }, { status: 401 });
   const admin = createKbAdminClient();
-  await ensureAttendanceReminders(admin);
   const now = new Date().toISOString();
   const { data, error } = await admin.from("kb_notifications").select("id, notification_type, title, body, link_url, dedupe_key, read_at, created_at, available_at").eq("recipient_profile_id", profile.id).lte("available_at", now).order("created_at", { ascending: false }).limit(20);
   if (error) return NextResponse.json({ error: "Notifikasi belum dapat dimuat." }, { status: 503 });

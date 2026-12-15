@@ -86,13 +86,10 @@ export function CommunityLanding({
   useEffect(() => {
     const saved = window.localStorage.getItem("kb-public-accessibility");
     if (saved?.includes('"theme":"dark"')) setAccessibilityTheme("dark");
+    if (initialConfig) return;
 
-    // Client-side sync to fetch latest published config if updated
     fetch("/api/admin/komunitas-belajar/landing-config", { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) return null;
-        return res.json();
-      })
+      .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (json?.config) {
           if (json.config.schoolProfileLeft) setSchoolProfileLeft(json.config.schoolProfileLeft);
@@ -101,7 +98,7 @@ export function CommunityLanding({
         }
       })
       .catch(() => {});
-  }, []);
+  }, [initialConfig]);
 
   const filteredRooms = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();

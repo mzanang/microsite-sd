@@ -24,7 +24,7 @@ export default async function KeamananAkunPage() {
     ? "ks"
     : "pengawas") as DashboardView;
 
-  const data = await getRoleWorkspaceData(profile, view);
+  const data = await getRoleWorkspaceData(profile, view, true);
 
   return (
     <RoleDashboardShell
